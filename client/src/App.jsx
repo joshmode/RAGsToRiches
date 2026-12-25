@@ -1,3 +1,4 @@
+import { DraftComments } from "./components/AnnotationThread"
 import { useReviewSession } from "./hooks/useReviewSession"
 import { useEffect, useRef, useState } from "react"
 import { Link, useLocation, useNavigate } from "react-router-dom"
@@ -245,7 +246,7 @@ function App() {
                 const partial = { ...base, contact: parsed.contact, sections: parsed.sections, rewrites: groupRewrites(streamed, parsed.sections), partial: true }
                 session.stage(partial)
                 setResult(partial)
-                if (first && landOn) navigate(attemptPath(null, landOn.tab, landOn.sub))
+                if (landOn && (first || readPath(window.location.pathname).screen !== "attempt") && session.snapshot().rows.length) navigate(attemptPath(null, landOn.tab, landOn.sub))
             })
             if (!session.isCurrent(token)) return null
             const newResult = { ...completed, ...base }
@@ -513,12 +514,12 @@ function App() {
     function renderTab() {
         if (route.tab === "review") {
             return <>
-                <SubNav attemptId={attemptId} tab="review" current={route.sub} />
+                {route.sub && <SubNav attemptId={attemptId} tab="review" current={route.sub} />}
                 {route.sub === "sections"
                     ? <ExtractedSections result={result} />
                     : isCoverLetterOnlyAttempt
                         ? <><h2 className="view-title">Review Suggestions</h2>{gate(MessageSquareText, "This attempt only generated a Cover Letter - run a full analysis on the same resume to get rewrite suggestions.", { tab: "review" })}</>
-                        : <RewriteReview result={result} file={file} session={session} analysisId={pending ? null : analysisId} pending={pending} />}
+                        : <RewriteReview onRetry={()=>analyse()} result={result} file={file} session={session} analysisId={pending ? null : analysisId} pending={pending} />}
             </>
         }
         if (pending) return <div className="card muted">This fills in when the analysis finishes. Suggestions are already arriving under Review.</div>
@@ -574,7 +575,7 @@ function App() {
 
             {inAttempt && <>
                 <AttemptBar result={result} history={history} file={file} attemptId={attemptId} />
-                <div className="workspace-main" key={route.tab + route.sub}>{renderTab()}</div>
+                <div className="workspace-main" key={route.tab + route.sub + (attemptId ?? "new")}>{renderTab()}</div>
             </>}
 
             {route.screen === "attempt" && !result && <p className="muted opening-attempt" role="status">Opening the attempt…</p>}
@@ -597,7 +598,10 @@ function App() {
 // everything in the workspace belongs to one user, so another sign-in starts it afresh
 function AppForUser() {
     const { user } = useAuth()
-    return <App key={user ? `user-${user.id}` : "signed-out"} />
+    const [cache] = useState(()=>new WeakMap())
+    if (!user) return <App key="signed-out" />
+    if (!cache.has(user)) cache.set(user,new Map())
+    return <DraftComments.Provider value={cache.get(user)}><App key={user.id}/></DraftComments.Provider>
 }
 
 export default AppForUser

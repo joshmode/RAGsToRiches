@@ -1,172 +1,124 @@
-import { Suspense, lazy, useEffect, useMemo, useState } from "react"
-import { AlertTriangle, Check, CheckCircle2, ChevronLeft, ChevronRight, Info, Lightbulb, ShieldCheck, Tag, X, XCircle } from "lucide-react"
-import api from "../../api/client"
-import { parseTs } from "../../lib/format"
-import { DocumentDiff } from "../../components/DocumentDiff"
-import { MentorSuggestionBlock, editSupersedes } from "../../components/MentorSuggestionBlock"
+import { useEffect, useState } from "react"
+import { Link } from "react-router-dom"
+import { ChevronLeft, ChevronRight, ChevronDown, Ellipsis } from "lucide-react"
+import { attemptPath } from "../../lib/routes"
+import { eligible } from "../../lib/reviewSession"
+import { isFlagged } from "../../lib/review"
+import { acceptIntent,nextOpen,shortcutIntent } from "../../lib/reviewActions"
 import { AnnotationThread } from "../../components/AnnotationThread"
-import { SEVERITY_LABEL, claimFlags, criticNote, isActionable, isFlagged, keywordNote } from "../../lib/review"
+import { AccessibleDialog } from "../../components/AccessibleDialog"
+import { CoachingNote, Claims } from "./CoachingNote"
+import { SourcePane } from "./SourcePane"
+import { SuggestionPicker } from "./SuggestionPicker"
 
-const PdfViewer = lazy(() => import("../../components/PdfViewer"))
-
-function decisionMark(state, flagged) {
-    if (state === true) return "✓ "
-    if (state === false) return "✗ "
-    return flagged ? "⚠ " : "• "
+function Summary({result,rows}) {
+    return <p>{rows.filter(isFlagged).length} flagged · {result.claim_guard?.withheld || 0} withheld · {result.already_strong || 0} already strong · {result.rewrite_skipped || 0} skipped</p>
 }
 
-// what the checks caught across the whole attempt, so a clean run says so too
-function GuardSummary({ result, flagged }) {
-    const guard = result.claim_guard || {}
-    const parts = []
-    if (flagged) parts.push(`${flagged} flagged for you to check`)
-    if (guard.withheld) parts.push(`${guard.withheld} withheld after the critic couldn't fix ${guard.withheld === 1 ? "it" : "them"}`)
-    if (result.already_strong) parts.push(`${result.already_strong} already strong, left as ${result.already_strong === 1 ? "it is" : "they are"}`)
-    if (result.rewrite_skipped) parts.push(`${result.rewrite_skipped} not rewritten: the model didn't answer in time`)
-    if (!parts.length) return <p className="guard-summary"><ShieldCheck size={14} /> Claim checks found nothing invented or overstated.</p>
-    return <p className="guard-summary"><ShieldCheck size={14} /> Claim checks: {parts.join(" · ")}.</p>
-}
-
-export function RewriteReview({ result, file, session, analysisId, pending = false }) {
-    const {activeKey,select:setActiveKey,decisions}=session
-    const [error, setError] = useState("")
-    const [mentorEdits, setMentorEdits] = useState({})
-    const actionable = useMemo(() => Object.entries(result.rewrites || {}).flatMap(([section, items]) => items.map((item, index) => ({ section, item, index, key: item.id || `${section}_${index}` })).filter(({ item }) => isActionable(item))), [result])
-    const flaggedCount = actionable.filter(({ item }) => isFlagged(item)).length
-    const count = actionable.length
-    // by key, not index: suggestions that land mid-review, or the final order, mustn't
-    // swap the one on screen for another
-    const foundAt = actionable.findIndex(({ key }) => key === activeKey)
-    const active = foundAt === -1 ? 0 : foundAt
-    const current = actionable[active]
-    const goTo = idx => setActiveKey(actionable[(idx + count) % count]?.key ?? null)
-
-    // accepted mentor rewrites beat the llm's own
-    useEffect(() => {
-        if (!analysisId) { setMentorEdits({}); return }
-        api.get("/mentor/feedback/inbox").then(res => {
-            const map = {}
-            for (const f of res.data) {
-                if (f.feedback_type === "edit" && f.analysis_id === analysisId && f.suggestion_key) {
-                    const previous = map[f.suggestion_key]
-                    const at = parseTs(f.updated_at || f.created_at)?.getTime() ?? -Infinity
-                    const previousAt = previous ? (parseTs(previous.updated_at || previous.created_at)?.getTime() ?? -Infinity) : -Infinity
-                    if (!previous || at > previousAt || (at === previousAt && f.id > previous.id)) map[f.suggestion_key] = f
-                }
-            }
-            setMentorEdits(map)
-        }).catch(() => setMentorEdits({}))
-    }, [analysisId])
-
-    // reanalysing on this tab doesn't change the view, so this never remounts on its own
-    useEffect(() => { setError("") }, [analysisId])
-
-    // drawn in the browser now, so moving between suggestions is only a scroll
-    const highlights = useMemo(() => actionable.map(({ key, item }) => ({
-        id: key, text: item.highlight_text || item.original || "", severity: item.severity || "yellow",
-    })), [actionable])
-    const isPdf = file?.type === "application/pdf"
-
-    function decide(value) {
-        if (!current || session.loading || session.status==="load-error") return
-        if (value && isFlagged(current.item) && !window.confirm("Have you verified this wording?")) return
-        session.decide(current.key,value)
-        if (count>1) goTo(active+1)
+export function RewriteReview({result,file,session,analysisId,pending,onRetry}) {
+    const [dialog,setDialog]=useState("")
+    const [shortcuts,setShortcuts]=useState(true)
+    const {rows,activeKey,decisions,overridden,status,previous}=session
+    const index=rows.findIndex(r=>r.id===activeKey)
+    const current=rows[index]
+    const keys=rows.filter(r=>!overridden.has(r.id)).map(r=>r.id)
+    const reviewed=keys.filter(key=>decisions[key]!==undefined).length
+    const remaining=eligible(rows,decisions,overridden)
+    const locked=session.loading || status==="load-error"
+    const readOnly=locked || overridden.has(activeKey) || (pending && current?.legacy)
+    const close=()=>setDialog("")
+    const select=key=>{session.select(key);close()}
+    const move=step=>select(rows[(index+step+rows.length)%rows.length].id)
+    function decide(value,confirmed=false) {
+        if (!current || readOnly) return
+        if (value && !confirmed && acceptIntent(current)==="confirm") {setDialog("claim");return}
+        session.decide(activeKey,value)
+        const next=nextOpen(keys,activeKey,{...decisions,[activeKey]:value})
+        select(next || activeKey)
     }
-
-    // ignored while typing so it can't hijack the comment box
-    useEffect(() => {
-        function onKeyDown(e) {
-            const tag = (e.target.tagName || "").toLowerCase()
-            if (tag === "input" || tag === "textarea" || tag === "select" || e.target.isContentEditable) return
-            if (e.key === "a" || e.key === "A") decide(true)
-            else if (e.key === "d" || e.key === "D") decide(false)
-            else if (e.key === "ArrowLeft") goTo(active - 1)
-            else if (e.key === "ArrowRight") goTo(active + 1)
+    useEffect(()=>{
+        function handle(e) {
+            if (!current || dialog || !shortcuts || document.querySelector("dialog[open],.account-dropdown,.proof-nav.is-open")) return
+            const intent=shortcutIntent(e,false)
+            if (!intent) return
+            e.preventDefault()
+            if (intent==="previous" || intent==="next") move(intent==="next"?1:-1)
+            else decide(intent==="accept")
         }
-        window.addEventListener("keydown", onKeyDown)
-        return () => window.removeEventListener("keydown", onKeyDown)
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [current?.key, count, decisions, actionable])
-
-    // flagged rewrites claim something the original doesn't, so a bulk accept leaves
-    // them for the candidate to decide one by one
-    function acceptAllUnflagged() { session.bulk() }
-
-    if (!count && pending) return <div className="card muted">Suggestions appear here as each batch of bullets is rewritten.</div>
-    if (!count) return <div className="card muted">No rewrite-worthy sentences were detected. Header and label lines were skipped.</div>
-    const state = decisions[current.key]
-    const reviewedCount = actionable.filter(({ key }) => decisions[key] !== undefined).length
-    const flags = claimFlags(current.item)
-    const note = criticNote(current.item)
-    const woven = keywordNote(current.item)
+        window.addEventListener("keydown",handle)
+        return ()=>window.removeEventListener("keydown",handle)
+    })
+    const docs=<Link className="btn-secondary" to={attemptPath(analysisId,"documents","cv")}>Open documents</Link>
+    if (!current) return <section className="empty-review">
+        <h1 className="paper-title">{pending?"Still working…":result.rewrite_skipped?"Some lines could not be rewritten":result.already_strong?"Already strong":!result.raw_text && !Object.keys(result.sections||{}).length?"No text found":"No changes suggested"}</h1>
+        {!pending && <><Summary result={result} rows={rows}/><div className="proof-actions">
+            <Link to="/">Change résumé</Link>{file && <button className="btn-ghost" onClick={onRetry}>Retry analysis</button>}{docs}
+        </div></>}
+    </section>
+    const flagged=isFlagged(current)
+    const done=reviewed===keys.length
+    const source=<SourcePane {...{result,file,current,rows,analysisId}}/>
     return <>
-        <h2 className="view-title">Review Suggestions</h2>
-        {!pending && <GuardSummary result={result} flagged={flaggedCount} />}
-        {error && <p className="error-msg">{error}</p>}
-        <div className="review-toolbar">
-            <span className="review-progress">{reviewedCount} of {count}{pending ? " so far" : ""} reviewed</span>
-            <span className="status-chip accepted-chip">{Object.values(decisions).filter(v => v).length} accepted</span>
-            <span className="status-chip dismissed-chip">{Object.values(decisions).filter(v => v === false).length} dismissed</span>
-            <span className="toolbar-spacer" />
-            <span className="kbd-hint"><kbd>A</kbd> accept · <kbd>D</kbd> dismiss · <kbd>←</kbd><kbd>→</kbd> navigate</span>
-            <button className="btn-secondary" disabled={pending} title={pending ? "Available once every suggestion is in" : flaggedCount ? "Flagged suggestions are left for you to decide" : undefined} onClick={acceptAllUnflagged}>{flaggedCount ? "Accept all unflagged" : "Accept all"}</button>
-            <button className="btn-ghost" disabled={pending || session.blocked} onClick={() => session.clear()}>Clear decisions</button>
-        </div>
-        <div className="two-col-pdf"><div><span className="section-label">Highlighted Resume</span>{isPdf
-            ? <div className="pdf-shell"><Suspense fallback={<p className="muted pdf-viewer-note">Loading the preview…</p>}><PdfViewer file={file} highlights={highlights} activeId={current.key} title="Your resume, with the suggestions highlighted" /></Suspense></div>
-            : <div className="card muted">Source preview is available for PDF uploads. Parsed content remains available under Extracted Sections.</div>}</div>
-            <div>
-                <div className="review-nav">
-                    <button className="btn-secondary btn-arrow" onClick={() => goTo(active - 1)} title="Previous suggestion" aria-label="Previous suggestion"><ChevronLeft size={16} /></button>
-                    <select
-                        className="input-field suggestion-jump"
-                        aria-label="Go to a suggestion"
-                        value={active}
-                        onChange={e => goTo(Number(e.target.value))}
-                    >
-                        {actionable.map(({ section, item, key }, idx) => (
-                            <option key={key} value={idx}>
-                                {decisionMark(decisions[key], isFlagged(item))}{idx + 1} of {count} · {section} · {(item.original || "").slice(0, 48)}{(item.original || "").length > 48 ? "…" : ""}
-                            </option>
-                        ))}
-                    </select>
-                    <button className="btn-secondary btn-arrow" onClick={() => goTo(active + 1)} title="Next suggestion" aria-label="Next suggestion"><ChevronRight size={16} /></button>
-                </div>
-                <span className="section-label">Rewrite Decision</span>
-                <div className={`suggestion-card ${state === true ? "accepted" : state === false ? "dismissed" : ""}`} key={current.key}>
-                    <div className="suggestion-head">
-                        <span className="suggestion-title"><span className={`severity-dot ${current.item.severity || "yellow"}`} aria-hidden="true" />{current.section} · <span className="severity-text">{SEVERITY_LABEL[current.item.severity || "yellow"]}</span></span>
-                        {state === true && <span className="status-pill status-pill-accepted"><CheckCircle2 size={12} /> Accepted</span>}
-                        {state === false && <span className="status-pill status-pill-rejected"><XCircle size={12} /> Rejected</span>}
-                        <span className="fw-badge">{current.item.framework_used}</span>
-                    </div>
-                    <details className="rewrite-details" open>
-                        <summary>Original vs. suggested rewrite</summary>
-                        {/* word-level: only the words the rewrite actually changed are
-                            highlighted - red where the original text was removed or replaced,
-                            green where the rewrite added or replaced it */}
-                        <DocumentDiff
-                            before={current.item.original} after={current.item.rewritten}
-                            labelBefore="Original" labelAfter="Suggested rewrite"
-                            className={editSupersedes(mentorEdits[current.key]) ? "rewrite-superseded" : ""}
-                        />
-                        <MentorSuggestionBlock baseText={current.item.rewritten} feedback={mentorEdits[current.key]} viewerRole="candidate" />
-                    </details>
-                    {flags.length > 0 && <div className="claim-flags" role="note" aria-label="Claim checks">
-                        {flags.map(flag => <p className={`claim-flag claim-flag-${flag.kind}`} key={flag.kind}>
-                            <AlertTriangle size={14} /><span><b>{flag.title}.</b> {flag.detail}</span>
-                        </p>)}
-                    </div>}
-                    {note && <p className="critic-note"><Info size={13} /> {note}</p>}
-                    {woven && <p className="critic-note"><Tag size={13} /> {woven}</p>}
-                    <div className="reasoning-row"><Lightbulb size={13} /> {current.item.reasoning}</div>
-                </div>
-                <div className="decision-actions">
-                    <button className={state === false ? "btn-outline-primary btn-accept" : "btn-primary btn-accept"} onClick={() => decide(true)}><Check size={16} /> {flags.length ? "Accept anyway" : "Accept"} &amp; next</button>
-                    <button className="btn-ghost" onClick={() => decide(false)}><X size={15} /> Dismiss &amp; next</button>
-                </div>
-                <AnnotationThread analysisId={analysisId} suggestionKey={current?.key} section={current?.section} viewerRole="candidate" />
+        <div className="desk-status proof-row">
+            <div className="proof-actions">
+                <strong>{reviewed} of {keys.length} reviewed{pending && " so far"}</strong>
+                <progress value={reviewed} max={keys.length || 1} aria-label="Review progress"/>
+                {!!overridden.size && <span>{overridden.size} resolved by mentor</span>}
+                <span role="status">{({saved:"Saved",saving:"Saving…",waiting:"Waiting to save",loading:"Loading decisions…"})[status]}</span>
+                {previous && <button className="btn-ghost" disabled={locked} onClick={session.undo}>Undo</button>}
             </div>
-        </div></>
+            <div className="proof-actions">
+                <button className="btn-ghost show-source" onClick={()=>setDialog("source")}>View source</button>
+                <button className="btn-ghost" aria-label="Review options" onClick={()=>setDialog("options")}><Ellipsis/></button>
+            </div>
+        </div>
+        {!!session.reopened.length && <p role="status" className="warning-strip">{session.reopened.length} earlier choices changed or disappeared. Review the remaining wording.</p>}
+        {done && !locked && <div className="proof-row finished" role="status">
+            {pending?"Waiting for more suggestions…":<>Review complete · {keys.filter(k=>decisions[k]).length} accepted · {keys.filter(k=>decisions[k]===false).length} kept original {docs}</>}
+        </div>}
+        <div className="editor-desk">
+            <div className="source-column">{source}</div>
+            <div className="note-column">
+                <div className="proof-row suggestion-nav">
+                    <button className="btn-ghost" onClick={()=>setDialog("list")}>{index+1} / {rows.length} · {current.section} <ChevronDown size={15}/></button>
+                    <div className="proof-actions">
+                        <button className="btn-secondary" aria-label="Previous suggestion" onClick={()=>move(-1)}><ChevronLeft size={18}/></button>
+                        <button className="btn-secondary" aria-label="Next suggestion" onClick={()=>move(1)}><ChevronRight size={18}/></button>
+                    </div>
+                </div>
+                <CoachingNote current={current} session={session} key={current.id}>
+                    {decisions[activeKey]!==undefined && !overridden.has(activeKey) && <p className="choice-state">{decisions[activeKey]?"Accepted":"Original kept"}</p>}
+                    {!overridden.has(activeKey) && <div className="proof-decisions">
+                        <button disabled={readOnly} className={flagged?"btn-primary":"btn-secondary"} onClick={()=>decide(false)}>Keep original {shortcuts && <kbd>D</kbd>}</button>
+                        <button disabled={readOnly} className={flagged?"btn-secondary":"btn-primary"} onClick={()=>decide(true)}>{flagged?"Review claim":done?"Accept":"Accept & next"} {shortcuts && <kbd>A</kbd>}</button>
+                    </div>}
+                </CoachingNote>
+                <details className="discussion" key={current.id}><summary>Mentor discussion</summary>
+                    {analysisId?<AnnotationThread analysisId={analysisId} suggestionKey={current.id} section={current.section}/> : <p>Discussion opens when analysis finishes.</p>}
+                </details>
+            </div>
+        </div>
+        {dialog && <AccessibleDialog wide={dialog==="source"} title={({claim:"Verify this wording",source:"Source",options:"Review options",clear:"Clear decisions?",list:"Suggestions"})[dialog]} onClose={close}>
+            {dialog==="list" && <SuggestionPicker {...{rows,activeKey,decisions,overridden}} onSelect={select}/>}
+            {dialog==="source" && source}
+            {dialog==="claim" && <><p>{current.original}</p><blockquote>{current.rewritten}</blockquote><Claims current={current}/>
+                <p>Only accept if you can verify every claim.</p>
+                <div className="proof-actions"><button data-initial="" className="btn-secondary" onClick={close}>Cancel</button>
+                    <button className="btn-primary" disabled={readOnly} onClick={()=>decide(true,true)}>Accept this wording</button></div></>}
+            {dialog==="options" && <>
+                <Summary result={result} rows={rows}/>
+                <label><input type="checkbox" checked={shortcuts} onChange={e=>setShortcuts(e.target.checked)}/> Keyboard shortcuts · A accept or verify, D keep, ← → browse</label>
+                <div className="proof-actions">
+                    <button className="btn-secondary" disabled={pending || locked || session.feedbackError || !remaining.length} onClick={()=>{
+                        session.bulk()
+                        select(keys.find(k=>decisions[k]===undefined && !remaining.includes(k)) || activeKey)
+                    }}>Accept {remaining.length} unflagged</button>
+                    <button className="btn-ghost" disabled={pending || locked || !Object.keys(decisions).length} onClick={()=>setDialog("clear")}>Clear decisions</button>
+                </div>
+            </>}
+            {dialog==="clear" && <><p>Clear all {Object.keys(decisions).length} AI decisions for this review?</p>
+                <button className="btn-secondary" onClick={close}>Cancel</button>
+                <button className="btn-destructive" onClick={()=>{session.clear();close()}}>Clear decisions</button></>}
+        </AccessibleDialog>}
+    </>
 }
