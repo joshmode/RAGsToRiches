@@ -7,7 +7,7 @@ import { useNotifSummary } from "../../hooks/useNotifSummary"
 import { NotificationBadge } from "../../components/NotificationBadge"
 import { CandidateDetail } from "./CandidateDetail"
 
-export function MentorDashboard() {
+export function MentorDashboard({guard}) {
     const [data, setData] = useState(null)
     const [error, setError] = useState("")
     const [openCandidate, setOpenCandidate] = useState(null)
@@ -36,7 +36,7 @@ export function MentorDashboard() {
 
     if (error) return <p className="warning-strip">{error}</p>
     if (!data) return <p className="muted">Loading mentor dashboard...</p>
-    if (openCandidate) return <CandidateDetail candidate={openCandidate} onBack={() => { setOpenCandidate(null); refreshNotifs() }} notifSummary={notifSummary} refreshNotifs={refreshNotifs} />
+    if (openCandidate) return <CandidateDetail guard={guard} key={openCandidate.id} candidate={openCandidate} onBack={() => { setOpenCandidate(null); refreshNotifs() }} notifSummary={notifSummary} refreshNotifs={refreshNotifs} />
 
     return <section>
         <div className="detail-head">

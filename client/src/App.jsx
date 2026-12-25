@@ -1,6 +1,9 @@
+import { useDocumentDraft } from "./hooks/useDocumentDraft"
+import { DraftComments } from "./components/AnnotationThread"
+import { useReviewSession } from "./hooks/useReviewSession"
 import { useEffect, useRef, useState } from "react"
 import { Link, useLocation, useNavigate } from "react-router-dom"
-import { ArrowLeft, BarChart3, FileEdit, History, KeyRound, MessageSquareText } from "lucide-react"
+import { ArrowLeft, BarChart3, FileEdit, History, MessageSquareText } from "lucide-react"
 import api from "./api/client"
 import { pollJob } from "./api/jobs"
 import { streamAnalysis } from "./api/stream"
@@ -14,14 +17,15 @@ import { attemptPath, readPath } from "./lib/routes"
 import { ToastHost, toast } from "./components/Toast"
 import { NotificationBadge } from "./components/NotificationBadge"
 import { AnalysisRequiredGate } from "./components/AnalysisRequiredGate"
-import { AppHeader, PipelineStepper, SubNav, TopNav } from "./components/AppChrome"
+import { AppHeader, SubNav, TopNav } from "./components/AppChrome"
 import { DeleteAccount } from "./components/DeleteAccount"
 import { SessionJoin } from "./components/SessionJoin"
 import { Landing } from "./views/Landing"
+import { AnalysisSettings } from "./views/candidate/AnalysisSettings"
 import { ResumeSetup } from "./views/candidate/ResumeSetup"
 import { AnalysisProgress, advanceProgress } from "./views/candidate/AnalysisProgress"
 import { ParsePreview } from "./views/candidate/ParsePreview"
-import { ResultsSidebar } from "./views/candidate/ResultsSidebar"
+import { AttemptBar } from "./components/AttemptBar"
 import { AttemptHistory } from "./views/candidate/AttemptHistory"
 import { RewriteReview } from "./views/candidate/RewriteReview"
 import { ExtractedSections } from "./views/candidate/ExtractedSections"
@@ -40,13 +44,6 @@ const PROVIDER_OPTIONS = [
     { key: "local", label: "Local LLM", byok: false },
     { key: "demo", label: "Demo (offline sample answers)", byok: false },
 ]
-
-// remembered across reloads so auto-collapse stops fighting them
-const SIDEBAR_AUTO_COLLAPSE_DISABLED_KEY = "rtr_sidebar_auto_collapse_disabled"
-
-function readFlag(key) {
-    try { return localStorage.getItem(key) === "true" } catch { return false }
-}
 
 // streamed so suggestions arrive batch by batch. /run and polling stay for a browser
 // that can't read a response body as it arrives
@@ -90,26 +87,34 @@ function App() {
     const [jobDescription, setJobDescription] = useState("")
     const [result, setResult] = useState(null)
     const [analysisId, setAnalysisId] = useState(null)
-    const [decisions, setDecisions] = useState({})
-    const [docs, setDocs] = useState({ cv: "", cover_letter: "" })
+    const session = useReviewSession()
+    const { decisions } = session
+    const drafts=useDocumentDraft(user?.id,analysisId,location.pathname)
+    const {docs,setDocs}=drafts
+    const [loadingDocs,setLoadingDocs]=useState(false)
+    const [docsError,setDocsError]=useState(false)
+    async function loadDocuments(id) {
+        setLoadingDocs(true)
+        setDocsError(false)
+        try {
+            const {data}=await api.get("/generate/latest?analysis_id="+id)
+            setDocs({cv:data.cv?.content || "",cover_letter:data.cover_letter?.content || ""})
+            return data
+        } catch { setDocsError(true) }
+        finally { setLoadingDocs(false) }
+    }
     const [busy, setBusy] = useState(false)
     // the stages the engine has reported, while an analysis runs
     const [progress, setProgress] = useState(null)
-    // decisions made before the analysis finished get saved once it has an id
-    const decisionsRef = useRef(decisions)
-    useEffect(() => { decisionsRef.current = decisions }, [decisions])
     // separate from the full analysis the two halves are very different requests
     const [quickBusy, setQuickBusy] = useState(false)
     const [error, setError] = useState("")
     const [history, setHistory] = useState([])
-    const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
-    const [autoCollapseDisabled, setAutoCollapseDisabled] = useState(() => readFlag(SIDEBAR_AUTO_COLLAPSE_DISABLED_KEY))
-    const [exported, setExported] = useState(false)
     // lifted out of JobMatching
     const [jobMatch, setJobMatch] = useState({ url: "", scraped: "", jobId: null, comparison: null, linkedinUrl: "", liProfile: null, company: "" })
     const [jmBusy, setJmBusy] = useState("")
-    const autoCollapsedRef = useRef(false)
     // openHistoryAttempt setFile()s the old resume just for the pdf
+    const [restoring,setRestoring]=useState(false)
     const restoringRef = useRef(false)
     const [notifSummary, refreshNotifs] = useNotifSummary(!!user)
     const attemptId = analysisId || result?.analysis_id || null
@@ -150,57 +155,43 @@ function App() {
         api.get("/analysis/history").then(res => setHistory(res.data)).catch(() => setHistory([]))
     }, [user])
 
-    // the browser scrolls a focused field into view
-    const focusedAtRef = useRef(false)
-    useEffect(() => {
-        let timer = null
-        function onFocusIn(e) {
-            const tag = (e.target.tagName || "").toLowerCase()
-            if (tag !== "input" && tag !== "textarea" && tag !== "select") return
-            focusedAtRef.current = true
-            clearTimeout(timer)
-            timer = setTimeout(() => { focusedAtRef.current = false }, 600)
-        }
-        window.addEventListener("focusin", onFocusIn)
-        return () => { window.removeEventListener("focusin", onFocusIn); clearTimeout(timer) }
-    }, [])
-
-    // collapse once per session at ~20%
-    useEffect(() => {
-        if (!result || autoCollapseDisabled) return undefined
-        function onScroll() {
-            if (focusedAtRef.current) return
-            if (autoCollapsedRef.current) return
-            const pageHeight = document.documentElement.scrollHeight
-            if (window.scrollY > pageHeight * 0.2) {
-                autoCollapsedRef.current = true
-                setSidebarCollapsed(true)
-            }
-        }
-        window.addEventListener("scroll", onScroll, { passive: true })
-        return () => window.removeEventListener("scroll", onScroll)
-    }, [result, autoCollapseDisabled])
-
-    function toggleSidebar() {
-        setSidebarCollapsed(prev => {
-            const next = !prev
-            // expanding is the signal they want control
-            if (prev && !next && !autoCollapseDisabled) {
-                setAutoCollapseDisabled(true)
-                try { localStorage.setItem(SIDEBAR_AUTO_COLLAPSE_DISABLED_KEY, "true") } catch { /* only a preference */ }
-            }
-            return next
-        })
-    }
-
-    useEffect(() => {
-        if (restoringRef.current) return
+    function changeSetup(change, value) {
+        if (busy || quickBusy || restoringRef.current || !canLeave()) return
+        session.begin()
         setResult(null)
         setAnalysisId(null)
-        setDecisions({})
-        setDocs({ cv: "", cover_letter: "" })
+        setDocs({cv:"",cover_letter:""})
         setKeyMessage("")
-    }, [provider, useCritic, file])
+        setApiKey("")
+        change(value)
+    }
+
+    const mentorGuard=useRef(null)
+    async function respondToMentor(item,status,send) {
+        const replace=status==="accepted" && item.feedback_type!=="comment"
+        if (replace && drafts.dirty() && !window.confirm("Save your draft and apply the mentor’s changes?")) return
+        drafts.setGenerating(true)
+        try {
+            if (replace && !await drafts.flush()) throw new Error("Save your draft before applying this change.")
+            const response=await send()
+            const {document_type:type,content}=response.data
+            if (replace && analysisId && item.analysis_id===analysisId && ["cv","cover_letter"].includes(type) && typeof content==="string")
+                drafts.replace(type,content)
+            await session.refreshFeedback()
+            refreshNotifs()
+            return response
+        } finally { drafts.setGenerating(false) }
+    }
+
+    function canLeave() {
+        if (mentorGuard.current && !mentorGuard.current()) return false
+        if (restoringRef.current || busy || quickBusy || drafts.generating || loadingDocs || drafts.dirty()) {
+            drafts.flush()
+            toast("Finish saving your document before leaving this review.", "error")
+            return false
+        }
+        return !session.blocked || window.confirm("Some decisions are still pending. Leave and discard unsaved changes?")
+    }
     // A scraped job, comparison, LinkedIn preview, and its status are all for the
     // attempt on screen. Carrying them into a new attempt shows one job's fit
     // beside another job's resume.
@@ -264,18 +255,20 @@ function App() {
     // first streamed batch, at /attempts/new/..., and the url gets the id once it's saved
     async function analyse(jdOverride, { landOn = { tab: "review" }, fileOverride, providerOverride } = {}) {
         const target = fileOverride || file
-        if (!target) return null
+        if (!target || !canLeave()) return null
+        const token = session.begin()
+        setDocs({cv:"",cover_letter:""})
         const jd = jdOverride !== undefined ? jdOverride : jobDescription
         const chosen = providerOverride || provider
         setBusy(true)
         setError("")
         setResult(null)
         setAnalysisId(null)
-        setDecisions({})
         setProgress({ stage: "uploading", startedAt: Date.now(), withJd: Boolean(jd.trim()) })
         try {
             const { resumeId, parsed } = await uploaded(target)
             const base = { parsed_resume: parsed, job_description: jd, raw_text: parsed.raw_text }
+            let opened=false
             const streamed = []
             const completed = await runAnalysis({
                 resume_id: resumeId,
@@ -286,45 +279,39 @@ function App() {
             }, event => {
                 setProgress(prev => advanceProgress(prev, event))
                 if (event.stage !== "chunk" || !event.rewrites?.length) return
-                const first = !streamed.length
                 streamed.push(...event.rewrites)
                 // the review opens on the first batch and fills in as the rest land
-                setResult({ ...base, contact: parsed.contact, sections: parsed.sections, rewrites: groupRewrites(streamed, parsed.sections), partial: true })
-                if (first && landOn) navigate(attemptPath(null, landOn.tab, landOn.sub))
+                if (!session.isCurrent(token)) return
+                const partial = { ...base, contact: parsed.contact, sections: parsed.sections, rewrites: groupRewrites(streamed, parsed.sections), partial: true }
+                session.stage(partial)
+                setResult(partial)
+                if (landOn && !opened && session.snapshot().rows.length) {
+                    opened=true
+                    navigate(attemptPath(null, landOn.tab, landOn.sub))
+                }
             })
+            if (!session.isCurrent(token)) return null
             const newResult = { ...completed, ...base }
             setResult(newResult)
             setAnalysisId(completed.analysis_id)
-            const early = decisionsRef.current
-            if (Object.keys(early).length) {
-                api.post(`/analysis/${completed.analysis_id}/decisions`, { decisions: early }).catch(() => {})
-            }
+            const hydrated = session.hydrate(newResult, completed.analysis_id, token)
             // the streamed attempt's url takes its id, on whichever tab is open now
             const here = readPath(window.location.pathname)
             if (here.screen === "attempt" && here.id === null) navigate(attemptPath(completed.analysis_id, here.tab, here.sub), { replace: true })
-            else if (landOn) navigate(attemptPath(completed.analysis_id, landOn.tab, landOn.sub))
-            setSidebarCollapsed(false)
-            setExported(false)
+            else if (!opened && (landOn || here.screen==="attempt")) navigate(attemptPath(completed.analysis_id, landOn?.tab || "review", landOn?.sub))
             // only sync an override back
             if (jdOverride !== undefined) setJobDescription(jd)
-            autoCollapsedRef.current = false
             // restore docs already generated for this analysis so tabs don't wipe them
-            try {
-                const docsRes = await api.get(`/generate/latest?analysis_id=${completed.analysis_id}`)
-                setDocs({
-                    cv: docsRes.data.cv?.content || "",
-                    cover_letter: docsRes.data.cover_letter?.content || "",
-                })
-            } catch { setDocs({ cv: "", cover_letter: "" }) }
-            const hist = await api.get("/analysis/history")
-            setHistory(hist.data)
-            return { analysisId: completed.analysis_id, result: newResult }
+            const existing=await loadDocuments(completed.analysis_id)
+            const ready = await hydrated
+            api.get("/analysis/history").then(res=>setHistory(res.data)).catch(()=>{})
+            return { analysisId: completed.analysis_id, result: newResult, ready:existing && ready, hasCV:!!existing?.cv?.content }
         } catch (err) { setError(getError(err)); return null } finally { setBusy(false); setProgress(null) }
     }
 
     // not analyse()'s path one synchronous llm call
     async function generateCoverLetterOnly() {
-        if (!file) return null
+        if (!file || !canLeave()) return null
         setQuickBusy(true)
         setError("")
         try {
@@ -341,12 +328,10 @@ function App() {
             }
             setResult(newResult)
             setAnalysisId(gen.data.analysis_id)
-            setDecisions({})
+            session.hydrate(newResult,gen.data.analysis_id,session.begin())
+            setDocsError(false)
             setDocs({ cv: "", cover_letter: gen.data.cover_letter_text || "" })
             navigate(attemptPath(gen.data.analysis_id, "documents", "cover-letter"))
-            setSidebarCollapsed(false)
-            setExported(false)
-            autoCollapsedRef.current = false
             const hist = await api.get("/analysis/history")
             setHistory(hist.data)
             return { analysisId: gen.data.analysis_id, result: newResult }
@@ -357,7 +342,12 @@ function App() {
     // stay: the url already names it, as after a refresh
     async function openHistoryAttempt(id, { stay = false } = {}) {
         setError("")
+        if (restoringRef.current || busy || quickBusy || !canLeave()) {
+            if (stay && result) navigate(attemptPath(attemptId),{replace:true})
+            return
+        }
         restoringRef.current = true
+        setRestoring(true)
         try {
             const res = await api.get(`/analysis/${id}`)
             const resultsData = res.data.results || {}
@@ -385,7 +375,11 @@ function App() {
                 uploadRef.current = { file: restored, failed: false, promise: Promise.resolve(done) }
                 setUpload(done)
                 setFile(restored)
-            } catch { /* the rest of the workspace still works without the source file preview */ }
+            } catch {
+                uploadRef.current = null
+                setFile(null)
+                setUpload(null)
+            }
 
             setResult(newResult)
             setAnalysisId(res.data.id)
@@ -393,50 +387,45 @@ function App() {
             // while this attempt's saved documents are still loading.
             setDocs({ cv: "", cover_letter: "" })
             setJobDescription(newResult.job_description || "")
-            let decisionsData = {}
-            try { decisionsData = (await api.get(`/analysis/${id}/decisions`)).data } catch { /* leave empty */ }
-            setDecisions(decisionsData)
-            try {
-                const docsRes = await api.get(`/generate/latest?analysis_id=${id}`)
-                setDocs({ cv: docsRes.data.cv?.content || "", cover_letter: docsRes.data.cover_letter?.content || "" })
-            } catch { setDocs({ cv: "", cover_letter: "" }) }
+            await session.hydrate(newResult, id, session.begin())
+            await loadDocuments(id)
             if (!stay) {
                 const coverLetterOnly = res.data.attempt_type === "cover_letter_only"
                 navigate(attemptPath(res.data.id, coverLetterOnly ? "documents" : "review", coverLetterOnly ? "cover-letter" : ""))
             }
-            setSidebarCollapsed(false)
-            setExported(false)
-            autoCollapsedRef.current = false
         } catch (err) {
             setError(getError(err))
             if (stay) navigate("/", { replace: true })
-        } finally { restoringRef.current = false }
+        } finally { restoringRef.current = false;setRestoring(false) }
     }
 
     // jd-only, so nothing reruns
     async function refreshJobDescription(jdText, { company: companyOverride } = {}) {
         const id = analysisId || result?.analysis_id
         if (!id) return { ok: false, error: "No active attempt to update." }
+        if (docs.cover_letter && !window.confirm("Replace the current cover letter and update job coverage?")) return {ok:false,error:"No changes made."}
+        drafts.setGenerating(true)
         try {
+            if (!await drafts.flush()) return {ok:false,error:"Save the current document first."}
             const payload = { job_description: jdText, provider, local_endpoint: localEndpoint }
-            const companyToSend = companyOverride ?? jobMatch.company
+            const companyToSend = companyOverride ?? (jdText===result.job_description ? result.company : "")
             if (companyToSend) payload.company = companyToSend
             const res = await api.post(`/analysis/${id}/refresh-jd`, payload)
-            const updated = { ...result, ...res.data.results }
+            const updated = { ...result, ...res.data.results, company:res.data.results?.company || companyToSend }
             setResult(updated)
-            setDocs(prev => ({ ...prev, cover_letter: res.data.cover_letter_text || "" }))
+            drafts.replace("cover_letter",res.data.cover_letter_text || "")
             setJobDescription(jdText)
             return { ok: true }
         } catch (err) {
             return { ok: false, error: getError(err) }
-        }
+        } finally { drafts.setGenerating(false) }
     }
 
     // the scraped jd goes active but nothing about the attempt is rerun
     async function generateCoverLetterFromJobMatch(jdText) {
         setJmBusy("cover-letter")
         try {
-            const { ok, error } = await refreshJobDescription(jdText)
+            const { ok, error } = await refreshJobDescription(jdText,{company:jobMatch.company})
             if (ok) {
                 toast("Cover letter generated from Job Fit")
                 navigate(attemptPath(attemptId, "documents", "cover-letter"))
@@ -444,6 +433,7 @@ function App() {
                 toast(error, "error")
             }
         } finally {
+            drafts.setGenerating(false)
             setJmBusy("")
         }
     }
@@ -457,10 +447,16 @@ function App() {
             // flagged rewrites claim what the original doesn't, so they stay out of a
             // cv nobody has reviewed yet
             const items = Object.values(landed.result.rewrites || {}).flat().filter(isActionable)
-            const flagged = items.filter(isFlagged).length
-            const acceptAll = Object.fromEntries(items.filter(item => !isFlagged(item)).map(item => [item.id, true]))
-            await api.post(`/analysis/${landed.analysisId}/decisions`, { decisions: acceptAll })
-            setDecisions(acceptAll)
+            const flagged = items.filter(item=>isFlagged(item) && !landed.ready?.decisions[item.id]).length
+            if (!landed.ready || landed.ready.status !== "saved" || landed.ready.feedbackError || landed.ready.reopened.length) {
+                navigate(attemptPath(landed.analysisId))
+                toast("Review the new attempt before generating the CV.", "error")
+                return
+            }
+            if (landed.hasCV && !window.confirm("Replace the CV already saved for this job?")) { navigate(attemptPath(landed.analysisId,"documents","cv"));return }
+            drafts.setGenerating(true)
+            if (!await session.bulk()) { navigate(attemptPath(landed.analysisId)); return }
+            const acceptAll = session.snapshot().decisions
             const res = await api.post("/generate/cv", {
                 resume_json: landed.result.parsed_resume,
                 job_description: jdText,
@@ -470,7 +466,7 @@ function App() {
                 rewrite_decisions: acceptAll,
                 acc_map: {},
             })
-            setDocs({ cv: res.data.cv_text, cover_letter: "" })
+            setDocs(prev=>({...prev,cv:res.data.cv_text}))
             toast(flagged
                 ? `Tailored CV generated. ${flagged} flagged suggestion${flagged === 1 ? " was" : "s were"} left out, review ${flagged === 1 ? "it" : "them"} under Review`
                 : "New attempt analysed and Tailored CV generated from Job Fit")
@@ -478,6 +474,7 @@ function App() {
         } catch (err) {
             toast(getError(err), "error")
         } finally {
+            drafts.setGenerating(false)
             setJmBusy("")
         }
     }
@@ -530,7 +527,7 @@ function App() {
         if (!isCandidate || route.screen !== "attempt" || busy || restoringRef.current) return
         if (route.id === null) {
             // a streamed attempt that isn't in memory any more
-            if (!result) navigate("/", { replace: true })
+            if (!result) { setError("This temporary review is no longer available. Start again or check Past attempts."); navigate("/", { replace: true }) }
             return
         }
         if (attemptId === route.id || opening === route.id) return
@@ -547,8 +544,8 @@ function App() {
     if (!isCandidate) {
         return <>
             <ToastHost />
-            <AppHeader user={user} onLogout={logout} onDeleteAccount={() => setDeleting(true)} />
-            <main className="app-container"><MentorDashboard /></main>
+            <AppHeader user={user} onLogout={() => { if (canLeave()) logout() }} onDeleteAccount={() => setDeleting(true)} />
+            <main id="content" tabIndex={-1} className="app-container"><MentorDashboard guard={mentorGuard} /></main>
             {deleteDialog}
         </>
     }
@@ -557,113 +554,99 @@ function App() {
     const gate = (icon, message, landOn) => <AnalysisRequiredGate icon={icon} busy={busy} message={message} onAnalyse={() => analyse(undefined, { landOn })} />
 
     function renderTab() {
+        if (quickBusy || restoring) return <p role="status">{quickBusy?"Preparing your cover letter…":"Opening attempt…"}</p>
         if (route.tab === "review") {
             return <>
-                <SubNav attemptId={attemptId} tab="review" current={route.sub} />
+                {route.sub && <SubNav attemptId={attemptId} tab="review" current={route.sub} />}
                 {route.sub === "sections"
                     ? <ExtractedSections result={result} />
                     : isCoverLetterOnlyAttempt
                         ? <><h2 className="view-title">Review Suggestions</h2>{gate(MessageSquareText, "This attempt only generated a Cover Letter - run a full analysis on the same resume to get rewrite suggestions.", { tab: "review" })}</>
-                        : <RewriteReview result={result} file={file} decisions={decisions} setDecisions={setDecisions} analysisId={pending ? null : analysisId} pending={pending} />}
+                        : <RewriteReview onRetry={()=>analyse()} result={result} file={file} session={session} analysisId={pending ? null : analysisId} pending={pending} />}
             </>
         }
         if (pending) return <div className="card muted">This fills in when the analysis finishes. Suggestions are already arriving under Review.</div>
         if (route.tab === "job-fit") {
-            return <JobFit result={result} decisions={decisions} jobMatching={{
+            return <JobFit result={result} session={session} jobMatching={{
                 provider, localEndpoint, jobMatch, setJobMatch,
                 onReanalyse: jd => analyse(jd),
                 onGenerateCV: jd => generateCVFromJobMatch(jd),
                 onGenerateCoverLetter: jd => generateCoverLetterFromJobMatch(jd),
-                analysing: busy, busyAction: jmBusy,
+                blocked: session.blocked || session.needsReview || !file || docsError || drafts.generating || loadingDocs, analysing: busy, busyAction: jmBusy,
             }} />
         }
         if (route.tab === "documents") {
-            return <>
-                <SubNav attemptId={attemptId} tab="documents" current={route.sub} />
-                {route.sub === "cover-letter"
-                    ? <DocumentGenerator type="cover-letter" result={result} provider={provider} localEndpoint={localEndpoint} decisions={decisions} analysisId={analysisId} text={docs.cover_letter} setText={t => setDocs({ ...docs, cover_letter: t })} onExport={() => setExported(true)} fullName={fullName} company={jobMatch.company} onChangeJobDescription={refreshJobDescription} />
-                    : isCoverLetterOnlyAttempt
-                        ? <><h2 className="view-title">Generate Tailored CV</h2>{gate(FileEdit, "A Tailored CV is built from rewrite suggestions, which need a full resume analysis first.", { tab: "documents", sub: "cv" })}</>
-                        : <DocumentGenerator type="cv" result={result} provider={provider} localEndpoint={localEndpoint} decisions={decisions} analysisId={analysisId} text={docs.cv} setText={t => setDocs({ ...docs, cv: t })} onExport={() => setExported(true)} fullName={fullName} />}
+            if (loadingDocs || busy) return <p role="status">Opening saved documents…</p>
+            if (docsError) return <p role="alert">Couldn’t load your saved documents. <button className="btn-ghost" onClick={()=>loadDocuments(analysisId)}>Retry</button></p>
+            if (isCoverLetterOnlyAttempt && route.sub!=="cover-letter") return <>
+                <SubNav attemptId={attemptId} tab="documents" current={route.sub}/>
+                {gate(FileEdit,"A tailored CV needs a full résumé analysis.",{tab:"documents",sub:"cv"})}
             </>
+            return <DocumentGenerator blocked={session.blocked || session.needsReview || busy} type={route.sub} result={result} provider={provider}
+                localEndpoint={localEndpoint} decisions={decisions} analysisId={analysisId} drafts={drafts} session={session}
+                fullName={fullName} company={result.company}
+                onChangeJobDescription={route.sub==="cover-letter" ? refreshJobDescription : undefined}/>
         }
         if (route.tab === "progress") {
             return <>
                 {isCoverLetterOnlyAttempt
                     ? <><h2 className="view-title">Progress</h2>{gate(BarChart3, "Score trends, job fit and section-strength insights need a full resume analysis.", { tab: "progress" })}</>
-                    : <Insights result={result} history={history} decisions={decisions} />}
+                    : <Insights result={result} history={history} decisions={Object.fromEntries(Object.entries(decisions).filter(([id])=>!session.overridden.has(id)))} />}
                 <AttemptHistory compact history={history} onOpenAttempt={openHistoryAttempt} unreadById={notifSummary.by_analysis_id} />
             </>
         }
         return <>
-            <FeedbackInbox analysisId={attemptId} attemptType={result?.attempt_type} unreadByType={notifSummary.by_attempt_type} onDocumentAccepted={(documentType, text) => setDocs(d => ({ ...d, [documentType]: text }))} />
+            <FeedbackInbox analysisId={attemptId} attemptType={result?.attempt_type} unreadByType={notifSummary.by_attempt_type} blocked={pending || loadingDocs || drafts.generating || busy || quickBusy || restoring} onStatus={respondToMentor} />
             <SessionJoin />
         </>
     }
 
     return <>
         <ToastHost />
-        <AppHeader user={user} onLogout={logout} onDeleteAccount={() => setDeleting(true)}>
+        <AppHeader user={user} onLogout={() => { if (canLeave()) logout() }} onDeleteAccount={() => setDeleting(true)}>
             {inAttempt && <TopNav attemptId={attemptId} badges={{ mentor: notifSummary.unread_total }} />}
         </AppHeader>
         {deleteDialog}
-        <main className="app-container">
-            {error && <p className="warning-strip" role="alert">{error}</p>}
+        <main id="content" tabIndex={-1} className="app-container">
+            {["cv","cover_letter"].map(type=>{
+                const status=drafts.status(type)
+                if (status!=="error" && status!=="empty") return null
+                return <div className="save-report" role="alert" key={type}>
+                    {type==="cv"?"CV":"Cover letter"} · {status==="empty"?"An empty draft cannot be saved. Add text to continue.":"Save failed. Your draft is still here."}
+                    {status==="error" && <button className="btn-ghost" onClick={()=>drafts.retry(type)}>Retry save</button>}
+                    <Link to={attemptPath(analysisId,"documents",type==="cv"?"cv":"cover-letter")}>Open draft</Link>
+                </div>
+            })}
+            {error && <div className="warning-strip" role="alert">{error}
+                {pending && !busy && <p>This partial review could not be saved. Retrying starts a new review. <button className="btn-ghost" onClick={()=>analyse()}>Retry analysis</button></p>}
+            </div>}
+            {inAttempt && session.needsReview && route.tab!=="review" && <p role="status"><Link to={attemptPath(attemptId)}>Check changed suggestions in Review</Link> before generating documents.</p>}
+            {inAttempt && (session.feedbackError || ["unsaved","load-error"].includes(session.status)) && <div className="save-report" role="status">
+                {session.status==="load-error" ? "Couldn’t load prior decisions. Changes are paused." : session.status==="unsaved" ? "Unsaved decisions" : ""}
+                {["unsaved","load-error"].includes(session.status) && <button className="btn-ghost" onClick={session.retry}>Retry</button>}
+                {session.feedbackError && <>Mentor feedback unavailable. <button className="btn-ghost" onClick={()=>session.refreshFeedback()}>Retry feedback</button></>}
+            </div>}
             {progress && inAttempt && <AnalysisProgress progress={progress} />}
 
-            {route.screen === "history" && <AttemptHistory history={history} onOpenAttempt={id => openHistoryAttempt(id)} unreadById={notifSummary.by_analysis_id} />}
+            {route.screen === "history" && (busy || quickBusy ? <p role="status">Finish the current analysis before opening another review.</p> : <AttemptHistory history={history} onOpenAttempt={id => openHistoryAttempt(id)} unreadById={notifSummary.by_analysis_id} />)}
 
             {inAttempt && <>
-                <div className="attempt-bar">
-                    <span className="attempt-bar-name">{file?.name || "Resume analysed"}</span>
-                    <Link to="/" className="btn-ghost btn-small">Change resume, job or provider</Link>
-                </div>
-                <div className={`workspace ${sidebarCollapsed ? "sidebar-is-collapsed" : ""}`}>
-                    <ResultsSidebar result={result} history={history} collapsed={sidebarCollapsed} onToggleCollapse={toggleSidebar} />
-                    <div className="workspace-main">
-                        <div className="fade-in" key={`${route.tab}/${route.sub}`}>{renderTab()}</div>
-                    </div>
-                </div>
+                <AttemptBar result={result} history={history} file={file} attemptId={attemptId} />
+                <div className="workspace-main" key={route.tab + route.sub + (attemptId ?? "new")}>{renderTab()}</div>
             </>}
 
             {route.screen === "attempt" && !result && <p className="muted opening-attempt" role="status">Opening the attempt…</p>}
 
             {(route.screen === "setup" || route.screen === "sample") && <>
-                <PipelineStepper file={file} busy={busy} result={result} docs={docs} exported={exported} />
-                {result && !busy && <p className="setup-back"><Link to={attemptPath(attemptId, "review")}><ArrowLeft size={14} aria-hidden="true" /> Back to the open attempt</Link></p>}
-                <div className="model-bar">
-                    <label>AI Provider
-                        <select className="input-field" value={provider} onChange={e => setProvider(e.target.value)}>
-                            {visibleProviders.map(p => <option key={p.key} value={p.key}>{p.label}</option>)}
-                        </select>
-                    </label>
-                    <label className="toggle-wrap"><button type="button" role="switch" aria-checked={useCritic} className={`toggle-track ${useCritic ? "active" : ""}`} onClick={() => setUseCritic(!useCritic)}><span className="toggle-thumb" /></button>Agentic Self-Correction</label>
-                    {provider === "local" && <div className="local-endpoint-field">
-                        <input className="input-field" aria-label="Local model endpoint" value={localEndpoint} onChange={e => setLocalEndpoint(e.target.value)} placeholder="Local API Endpoint" />
-                        <small className="muted">Must be reachable by the server, not just your browser. Defaults to your machine's Ollama if you're running this app locally — for a hosted deployment, expose your local model with a tunnel (e.g. ngrok, Tailscale Funnel, Cloudflare Tunnel) and paste that URL here.</small>
-                    </div>}
-                    <Link className="btn-secondary model-bar-history" to="/history"><History size={13} aria-hidden="true" /> Past attempts<NotificationBadge count={notifSummary.unread_total} /></Link>
-                </div>
-                {providerMeta?.byok && <div className="card key-card">
-                    <span className="section-label"><KeyRound size={13} /> {providerMeta.label.replace(" (Own Key)", "")} API Key</span>
-                    {status[provider]
-                        ? <>
-                            <p className="muted">A key is saved for your account and will be used for your requests only.</p>
-                            <button className="btn-destructive" disabled={keyBusy} onClick={removeKey}>Remove key</button>
-                        </>
-                        : <>
-                            <p className="muted">Add your own key to use {providerMeta.label.replace(" (Own Key)", "")} — it's encrypted and tied to your account, used only for your own requests, never shared with other users.</p>
-                            <div className="two-col">
-                                <input className="input-field" type="password" aria-label={`${providerMeta.label.replace(" (Own Key)", "")} API key`} value={apiKey} onChange={e => setApiKey(e.target.value)} placeholder={`Paste your ${providerMeta.label.replace(" (Own Key)", "")} API key`} />
-                                <button className="btn-primary" disabled={keyBusy || !apiKey.trim()} onClick={saveKey}>Save Key</button>
-                            </div>
-                        </>}
-                    {keyMessage && <p className="error-msg">{keyMessage}</p>}
-                </div>}
-                <ResumeSetup file={file} setFile={setFile} jobDescription={jobDescription} setJobDescription={setJobDescription} onAnalyse={() => analyse()} onQuickCoverLetter={generateCoverLetterOnly} busy={busy || needsKey} quickBusy={quickBusy || needsKey} preview={<ParsePreview upload={upload} />} />
-                {needsKey && <p className="warning-strip">Add a {providerMeta.label.replace(" (Own Key)", "")} API key above, or switch to Default (Free), before analysing.</p>}
+                <div className="setup-history"><Link to="/history"><History size={16}/> Past attempts <NotificationBadge count={notifSummary.unread_total}/></Link></div>
+                {result && !busy && !quickBusy && <p className="setup-back"><Link to={attemptPath(attemptId, "review")}><ArrowLeft size={14} aria-hidden="true" /> Back to the open attempt</Link></p>}
+                <ResumeSetup file={file} setFile={f=>changeSetup(setFile,f)} jobDescription={jobDescription} setJobDescription={setJobDescription}
+                    onAnalyse={() => analyse()} onQuickCoverLetter={generateCoverLetterOnly} busy={busy} quickBusy={quickBusy}
+                    needsKey={needsKey || !statusLoaded || keyBusy} upload={upload} guest={user.is_guest}
+                    preview={<ParsePreview upload={upload} retry={() => startUpload(file).catch(() => {})}/>}
+                    settings={<AnalysisSettings {...{ provider, setProvider:v=>changeSetup(setProvider,v), visibleProviders, useCritic, setUseCritic:v=>changeSetup(setUseCritic,v), localEndpoint, setLocalEndpoint, providerMeta, status, keyBusy, removeKey, apiKey, setApiKey, saveKey, keyMessage, needsKey }} />} />
                 {progress && <AnalysisProgress progress={progress} />}
-                {!result && !busy && <details className="card"><summary>Mentor Feedback &amp; Review Sessions<NotificationBadge count={notifSummary.unread_total} /></summary><div className="prelim-panels"><SessionJoin /><FeedbackInbox showTitle={false} unreadByType={notifSummary.by_attempt_type} onDocumentAccepted={(documentType, text) => setDocs(d => ({ ...d, [documentType]: text }))} /></div></details>}
+                {!result && !busy && <details className="card"><summary>Mentor Feedback &amp; Review Sessions<NotificationBadge count={notifSummary.unread_total} /></summary><div className="prelim-panels"><SessionJoin /><FeedbackInbox showTitle={false} unreadByType={notifSummary.by_attempt_type} blocked={pending || loadingDocs || drafts.generating || busy || quickBusy || restoring} onStatus={respondToMentor} /></div></details>}
             </>}
         </main>
     </>
@@ -672,7 +655,10 @@ function App() {
 // everything in the workspace belongs to one user, so another sign-in starts it afresh
 function AppForUser() {
     const { user } = useAuth()
-    return <App key={user ? `user-${user.id}` : "signed-out"} />
+    const [cache] = useState(()=>new WeakMap())
+    if (!user) return <App key="signed-out" />
+    if (!cache.has(user)) cache.set(user,new Map())
+    return <DraftComments.Provider value={cache.get(user)}><App key={user.id}/></DraftComments.Provider>
 }
 
 export default AppForUser

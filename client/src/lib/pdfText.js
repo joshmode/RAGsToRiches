@@ -77,3 +77,18 @@ export function rangeRects(page, range, toViewport) {
     }
     return rects
 }
+
+// Candidate evidence needs a unique, complete match across all pages.
+export function uniqueMatch(pages, query) {
+    const phrase=normalise(query || "").text.trim()
+    if (phrase.length<20) return null
+    let found=null
+    for (const [index,page] of pages.entries()) {
+        const {text,map}=normalise(page.text)
+        const at=text.indexOf(phrase)
+        if (at<0) continue
+        if (found || text.indexOf(phrase,at+1)>=0) return null
+        found={index,start:map[at],end:map[at+phrase.length-1]+1}
+    }
+    return found
+}

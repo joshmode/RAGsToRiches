@@ -1,82 +1,54 @@
 import { useState } from "react"
 import { useLocation, useNavigate } from "react-router-dom"
-import { BadgeCheck, Gauge, Tags } from "lucide-react"
+import { ArrowRight } from "lucide-react"
 import { useAuth } from "../context/AuthContext"
 import { getError } from "../lib/errors"
 import { Brand } from "../components/AppChrome"
+import { Swift } from "../components/Swift"
 import { AuthCard } from "./AuthPage"
 
-const POINTS = [
-    {
-        icon: Gauge,
-        title: "A score for your resume, not for the AI",
-        body: "The rubric reads your own bullets: figures, action verbs and structure. Accepting a rewrite can't inflate it.",
-    },
-    {
-        icon: BadgeCheck,
-        title: "Every rewrite checked for invented claims",
-        body: "A figure you never gave, a bigger role or a borrowed skill is flagged, and flagged rewrites stay out of bulk accepts.",
-    },
-    {
-        icon: Tags,
-        title: "Job keywords only where you've earned them",
-        body: "A keyword goes into a bullet only when the bullet already implies it, like Python for a Flask service.",
-    },
-]
-
-// what someone signed out sees: what this is, a way to try it, and the sign-in
 export function Landing() {
     const { continueAsGuest } = useAuth()
     const navigate = useNavigate()
-    // e.g. that the account was just deleted
     const notice = useLocation().state?.notice
-    const [busy, setBusy] = useState(false)
-    const [error, setError] = useState("")
-
-    // a guest session with the bundled sample, analysed straight away
-    async function trySample() {
-        setBusy(true)
+    const [busy,setBusy] = useState("")
+    const [error,setError] = useState("")
+    const [register,setRegister] = useState(false)
+    async function start(path) {
+        setBusy(path)
         setError("")
-        try {
-            navigate("/sample")
-            await continueAsGuest()
-        } catch (err) {
-            navigate("/")
-            setError(getError(err))
-            setBusy(false)
-        }
+        navigate(path)
+        try { await continueAsGuest() }
+        catch (err) { navigate("/"); setError(getError(err)); setBusy("") }
     }
-
     return <div className="landing">
         <header className="app-header">
-            <Brand />
-            <a className="btn-ghost btn-small landing-signin" href="#sign-in">Sign in</a>
+            <Brand/>
+            <a className="btn-ghost landing-signin" href="#sign-in" onClick={() => setRegister(false)}>Sign in</a>
+            <a className="btn-secondary create-link" href="#sign-in" onClick={() => setRegister(true)}>Create account</a>
         </header>
         <main className="app-container">
-            {notice && <p className="success-msg landing-notice" role="status">{notice}</p>}
-            <section className="landing-hero">
-                <p className="landing-eyebrow">Resume feedback you can check</p>
-                <h1 className="landing-title">Stronger resume bullets, <span className="accent">with nothing invented.</span></h1>
-                <p className="landing-sub">
-                    RAGsToRiches suggests a stronger version of each bullet, grounded in writing guides it retrieves for
-                    that bullet. It scores your resume on a fixed rubric, checks every rewrite for claims your original
-                    doesn't make, and leaves the decision to you.
-                </p>
-                <div className="landing-actions">
-                    <button type="button" className="btn-primary" onClick={trySample} disabled={busy}>{busy ? <><span className="spinner" /> Starting…</> : "Try a sample resume"}</button>
-                    <a className="btn-secondary" href="#sign-in">Sign in or register</a>
+            {notice && <p role="status">{notice}</p>}
+            <section className="proof-intro">
+                <div>
+                    <h1>Make every line<br/><em className="ink-line">earn</em> its place.</h1>
+                    <p>Get line-by-line résumé feedback. Check every change against what you actually did.</p>
+                    <div className="proof-actions">
+                        <button className="btn-primary" onClick={() => start("/")} disabled={!!busy}>{busy === "/" ? "Starting…" : "Review my résumé"} <ArrowRight size={18}/></button>
+                        <button className="btn-ghost" onClick={() => start("/sample")} disabled={!!busy}>{busy === "/sample" ? "Starting…" : "Try a sample"}</button>
+                    </div>
+                    <small>Guests can’t sign back in. Guest data is deleted within 24 hours.</small>
+                    {error && <p role="alert" className="error-msg">{error}</p>}
                 </div>
-                <p className="muted landing-note">The sample is a fictional resume and job ad, analysed in a guest session that's deleted within a day.</p>
-                {error && <p className="error-msg" role="alert">{error}</p>}
+                <figure className="proof-example">
+                    <small>EXPERIENCE</small><h2>Product Design Intern</h2>
+                    <p><del>Was responsible for testing</del> checkout with 12 customers.</p>
+                    <p>Tested checkout with 12 customers.</p>
+                    <figcaption>A direct verb keeps the work and the evidence in focus.</figcaption>
+                    <Swift/>
+                </figure>
             </section>
-            <section className="landing-points" aria-label="What it does">
-                {POINTS.map(({ icon: Icon, title, body }) => <div className="card landing-point" key={title}>
-                    <Icon size={20} aria-hidden="true" />
-                    <h2>{title}</h2>
-                    <p className="muted">{body}</p>
-                </div>)}
-            </section>
-            <AuthCard id="sign-in" />
+            <AuthCard key={String(register)} id="sign-in" initialRegister={register}/>
         </main>
     </div>
 }

@@ -1,31 +1,45 @@
-import { useCallback, useEffect, useState } from "react"
+import { createContext, useContext, useEffect, useState } from "react"
 import api from "../api/client"
 import { getError } from "../lib/errors"
 import { formatDateTime } from "../lib/format"
 
-// one flat thread per suggestion
-export function AnnotationThread({ analysisId, suggestionKey, section, viewerRole = "candidate" }) {
-    const [annotations, setAnnotations] = useState([])
-    const [comment, setComment] = useState("")
-    const [error, setError] = useState("")
+export const DraftComments = createContext(null)
 
-    const load = useCallback(async () => {
-        if (!analysisId || !suggestionKey) { setAnnotations([]); return }
-        try {
-            const res = await api.get(`/annotations/${analysisId}`)
-            setAnnotations(res.data.filter(item => item.key === suggestionKey))
-        } catch { setAnnotations([]) }
-    }, [analysisId, suggestionKey])
-    useEffect(() => { load() }, [load])
+export function AnnotationThread(props) {
+    const scope=JSON.stringify([props.viewerRole,props.analysisId,props.suggestionKey])
+    return <Thread key={scope} scope={scope} {...props}/>
+}
+
+function Thread({ scope, analysisId, suggestionKey, section, viewerRole = "candidate" }) {
+    const drafts=useContext(DraftComments)
+    const [annotations,setAnnotations]=useState([])
+    const [comment,setText]=useState(()=>drafts?.get(scope) || "")
+    const [error,setError]=useState("")
+    const [busy,setBusy]=useState(false)
+    const [refresh,refetch]=useState(0)
+    function setComment(text) {
+        setText(text)
+        if (text) drafts?.set(scope,text)
+        else drafts?.delete(scope)
+    }
+    useEffect(()=>{
+        if (!analysisId || !suggestionKey) return
+        let live=true
+        api.get("/annotations/"+analysisId).then(({data})=>{
+            if (live) setAnnotations(data.filter(a=>a.key===suggestionKey))
+        }).catch(()=>{if (live) setError("Couldn’t load discussion.")})
+        return ()=>{ live=false }
+    },[analysisId,suggestionKey,refresh])
 
     async function postComment() {
         if (!comment.trim() || !analysisId || !suggestionKey) return
+        setBusy(true)
         setError("")
         try {
             await api.post("/annotations", { analysis_id: analysisId, suggestion_key: suggestionKey, comment, section: section || "" })
-            setComment("")
-            await load()
-        } catch (err) { setError(`Couldn't post comment: ${getError(err)}`) }
+            if (!drafts || drafts.get(scope)===comment) setComment("")
+            refetch(n=>n+1)
+        } catch (err) { setError(`Couldn't post comment: ${getError(err)}`) } finally { setBusy(false) }
     }
 
     return <div className="annotation-thread">
@@ -40,7 +54,7 @@ export function AnnotationThread({ analysisId, suggestionKey, section, viewerRol
             </div>
         ))}
         <div className="annotation-input">
-            <input className="input-field" aria-label="Add a comment" value={comment} onChange={e => setComment(e.target.value)} placeholder={viewerRole === "mentor" ? "Reply or leave a note for the candidate" : "Ask a question or leave a comment for your mentor"} />
+            <input disabled={busy} className="input-field" aria-label="Add a comment" value={comment} onChange={e => setComment(e.target.value)} placeholder={viewerRole === "mentor" ? "Reply or leave a note for the candidate" : "Ask a question or leave a comment for your mentor"} />
             <button className="btn-secondary" onClick={postComment}>Post Comment</button>
         </div>
     </div>

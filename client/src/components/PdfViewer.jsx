@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import * as pdfjs from "pdfjs-dist"
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url"
-import { findRange, pageText, rangeRects } from "../lib/pdfText"
+import { uniqueMatch, findRange, pageText, rangeRects } from "../lib/pdfText"
 import { SEVERITY_LABEL } from "../lib/review"
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
@@ -10,7 +10,7 @@ pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
 // Picking a suggestion used to re-upload the whole PDF for the engine to highlight
 // and reload the viewer, now it's a scroll. Default export so it can load lazily,
 // pdf.js is most of a megabyte.
-export default function PdfViewer({ file, highlights = [], activeId = "", title = "Resume" }) {
+export default function PdfViewer({ file, highlights = [], activeId = "", title = "Resume", fallback }) {
     const wrapRef = useRef(null)
     const scrollRef = useRef(null)
     const [width, setWidth] = useState(0)
@@ -69,19 +69,22 @@ export default function PdfViewer({ file, highlights = [], activeId = "", title 
         }
     }, [file, width])
 
-    const marks = useMemo(() => pages.map(page => {
+    const exact = !!fallback
+    const locations = useMemo(() => exact ? highlights.map(h => uniqueMatch(pages.map(p=>p.text),h.text)) : null, [pages, highlights, exact])
+    const marks = useMemo(() => pages.map((page,pageIndex) => {
         const toViewport = item => {
             const tx = pdfjs.Util.transform(page.viewport.transform, item.transform)
             const height = Math.hypot(tx[2], tx[3])
             return { left: tx[4], top: tx[5] - height, width: item.width * page.viewport.scale, height: height * 1.2 }
         }
-        return highlights.flatMap(highlight => {
-            const range = findRange(page.text, highlight.text)
+        return highlights.flatMap((highlight,i) => {
+            if (locations && locations[i]?.index !== pageIndex) return []
+            const range = locations?.[i] || findRange(page.text, highlight.text)
             if (!range) return []
             return rangeRects(page.text, range, toViewport)
                 .map((rect, i) => ({ ...rect, id: highlight.id, severity: highlight.severity, key: `${highlight.id}-${i}` }))
         })
-    }), [pages, highlights])
+    }), [pages, highlights,locations])
 
     // bring the active suggestion into view inside the viewer, not the whole page
     useEffect(() => {
@@ -89,10 +92,13 @@ export default function PdfViewer({ file, highlights = [], activeId = "", title 
         const mark = activeId && scroller?.querySelector(`[data-highlight="${CSS.escape(activeId)}"]`)
         if (!mark) return
         const top = mark.parentElement.offsetTop + mark.offsetTop
-        scroller.scrollTo({ top: Math.max(0, top - scroller.clientHeight / 3), behavior: "smooth" })
+        scroller.scrollTo({ top: Math.max(0, top - scroller.clientHeight / 3), behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" })
     }, [activeId, marks])
 
+    const unavailable = fallback && (error || (pages.length > 0 && !marks.some(list=>list.some(m=>m.id===activeId))))
     return <div className="pdf-viewer" ref={wrapRef}>
+        {unavailable ? <div className="source-fallback"><p>{error || "No unique match on the PDF. Showing extracted text."}</p>{fallback}</div>
+        : <>
         {error && <p className="muted pdf-viewer-note">{error}</p>}
         {!error && !pages.length && <p className="muted pdf-viewer-note">Loading the preview…</p>}
         <div className="pdf-viewer-scroll" ref={scrollRef} role="document" aria-label={title}>
@@ -105,5 +111,6 @@ export default function PdfViewer({ file, highlights = [], activeId = "", title 
                 />)}
             </div>)}
         </div>
+        </>}
     </div>
 }

@@ -7,12 +7,12 @@ function sectionName(name) {
 
 // what the parser made of the file, shown the moment it lands, so a misread resume
 // is caught before an analysis is spent on it
-export function ParsePreview({ upload }) {
+export function ParsePreview({ upload, retry }) {
     if (!upload) return null
     if (upload.status === "uploading") {
         return <div className="parse-preview" role="status"><span className="spinner" /> Reading your resume…</div>
     }
-    if (upload.status === "failed") return <p className="error-msg" role="alert">{upload.error}</p>
+    if (upload.status === "failed") return <p className="error-msg" role="alert">{upload.error} <button className="btn-ghost" onClick={retry}>Retry upload</button></p>
 
     const { sections = {}, warnings = [], ocr_used: ocrUsed, preview } = upload.parsed || {}
     const names = Object.keys(sections).filter(name => name !== "HEADER" && sections[name].length)
@@ -29,9 +29,9 @@ export function ParsePreview({ upload }) {
             </span>
         </p>
         {preview && <p className="parse-preview-line parse-preview-score">
-            <b>{preview.score.total}/100</b>
+            <b>Original score {preview.score.total}/100</b>
             <span>
-                on the rubric as it stands. {preview.to_rewrite} line{preview.to_rewrite === 1 ? "" : "s"} to rewrite
+                {preview.to_rewrite} line{preview.to_rewrite === 1 ? "" : "s"} to rewrite
                 {preview.already_strong ? `, ${preview.already_strong} already strong` : ""}. It scores your own bullets,
                 so it moves when you upload a revised resume, not when you accept a rewrite.
             </span>
