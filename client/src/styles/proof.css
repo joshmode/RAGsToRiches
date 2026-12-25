@@ -96,3 +96,49 @@ button.mobile-toggle {display:none}
     .proof-dialog .proof-row{flex-wrap:nowrap}
 }
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+.proof-intro,.setup-desk {display:grid;grid-template-columns:1.15fr 1fr;gap:6%;align-items:center;min-height:calc(100svh - 92px);padding:6vh 1% 12vh}
+.proof-intro h1 {font:400 clamp(3rem,6.35vw,6.1rem)/1 var(--paper-type);letter-spacing:-.055em}
+.proof-intro>div>p,.setup-desk>div>p {font-size:clamp(1.125rem,1.65vw,1.5rem);line-height:1.42;max-width:30em;margin:36px 0}
+.proof-intro .btn-primary,.setup-desk .btn-primary {font-size:1.0625rem;padding:15px 24px}
+.proof-intro small,.setup-desk small,.formats {color:var(--c-text-muted);display:block;margin-top:14px;font-size:.875rem}
+.proof-example {background:var(--c-surface);box-shadow:-2px 9px 22px #34281912;position:relative;transform:rotate(3deg);padding:8% 7% 14%;border:1px solid var(--c-border);font:400 clamp(1.25rem,2.25vw,2.15rem)/1.25 var(--paper-type)}
+.proof-example small {letter-spacing:.25em;color:inherit;border-bottom:1px solid;padding-bottom:12px;font-weight:700}
+.proof-example h2 {font-size:.9em;margin:18px 0 1.6em}
+.proof-example del {text-decoration:line-through var(--c-primary) .09em;position:relative}
+.proof-example del:before {content:"Tested";position:absolute;top:-1.27em;left:55%;color:var(--c-primary);transform:rotate(-10deg);font-style:italic}
+.proof-example p+p {border-top:1px solid var(--edge);margin:24px 0;padding-top:24px}
+.proof-example figcaption {font:400 .95rem/1.45 var(--font-ui);color:var(--c-text-muted);max-width:65%}
+.swift {color:var(--c-primary);display:block;width:100%;max-width:420px}
+.proof-example svg {width:46%;position:absolute;right:0;bottom:-25%;transform:rotate(-12deg);pointer-events:none}
+.landing .auth-card {scroll-margin-top:60px}
+.setup-desk {grid-template-columns:37fr 63fr;gap:4%;align-items:start;min-height:0;padding:3vh 0 6vh}
+.setup-history {text-align:right}
+.setup-history a {display:inline-flex;align-items:center;gap:8px;min-height:44px}
+.setup-desk h1 {font-size:clamp(2.5rem,4.6vw,4rem)}
+.setup-desk fieldset {border:0;border-left:1px solid var(--c-border);padding-left:6%;min-width:0}
+.setup-desk h2 {margin-bottom:8px}
+.formats {margin:4px 0 12px}
+.setup-desk .dropzone {background:var(--c-surface);border-color:var(--edge);min-height:115px}
+.setup-desk .dropzone.has-file {min-height:0;padding:12px;border:1px solid var(--edge)}
+.upload-card {flex-wrap:wrap}
+.upload-card-info {min-width:100px}
+.upload-card-remove {min-width:44px}
+.setup-desk .parse-preview {margin:18px 0}
+.setup-desk .parse-preview-score {padding:14px 0;border-block:1px solid var(--c-border);flex-wrap:wrap}
+.job-label {display:flex;align-items:center;gap:10px;font-size:1.125rem;font-weight:600;margin:26px 0 10px}
+.job-label small {margin:0;font-weight:400}
+.setup-desk textarea.input-field {min-height:150px;background:var(--c-surface)}
+.proof-settings {margin:24px 0;padding:8px 0;border-block:1px solid var(--c-border)}
+.proof-settings summary {font-weight:600}
+.proof-settings summary span {float:right;font-weight:400;font-size:.9rem}
+.proof-settings .model-bar {padding:8px 0;border:0;background:none}
+.analysis-progress {padding:12px 18px}
+@media(max-width:950px){
+    .setup-desk,.proof-intro{display:block;max-width:720px;margin:auto;padding:24px 0}
+    .setup-desk .swift{display:none}
+    .setup-desk fieldset{border:0;padding:0}
+    .proof-example{margin:56px auto 86px;width:90%;max-width:520px;transform:rotate(1deg)}
+    .proof-intro{min-height:0}
+    .proof-settings summary span{display:block;float:none}
+}
+@media(max-width:560px){.landing .create-link{display:none}.proof-example del:before{left:15%}.setup-desk .proof-actions{display:grid}}

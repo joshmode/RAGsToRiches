@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import { Link, useLocation, useNavigate } from "react-router-dom"
-import { ArrowLeft, BarChart3, FileEdit, History, KeyRound, MessageSquareText } from "lucide-react"
+import { ArrowLeft, BarChart3, FileEdit, History, MessageSquareText } from "lucide-react"
 import api from "./api/client"
 import { pollJob } from "./api/jobs"
 import { streamAnalysis } from "./api/stream"
@@ -14,10 +14,11 @@ import { attemptPath, readPath } from "./lib/routes"
 import { ToastHost, toast } from "./components/Toast"
 import { NotificationBadge } from "./components/NotificationBadge"
 import { AnalysisRequiredGate } from "./components/AnalysisRequiredGate"
-import { AppHeader, PipelineStepper, SubNav, TopNav } from "./components/AppChrome"
+import { AppHeader, SubNav, TopNav } from "./components/AppChrome"
 import { DeleteAccount } from "./components/DeleteAccount"
 import { SessionJoin } from "./components/SessionJoin"
 import { Landing } from "./views/Landing"
+import { AnalysisSettings } from "./views/candidate/AnalysisSettings"
 import { ResumeSetup } from "./views/candidate/ResumeSetup"
 import { AnalysisProgress, advanceProgress } from "./views/candidate/AnalysisProgress"
 import { ParsePreview } from "./views/candidate/ParsePreview"
@@ -95,7 +96,6 @@ function App() {
     const [quickBusy, setQuickBusy] = useState(false)
     const [error, setError] = useState("")
     const [history, setHistory] = useState([])
-    const [exported, setExported] = useState(false)
     // lifted out of JobMatching
     const [jobMatch, setJobMatch] = useState({ url: "", scraped: "", jobId: null, comparison: null, linkedinUrl: "", liProfile: null, company: "" })
     const [jmBusy, setJmBusy] = useState("")
@@ -250,7 +250,6 @@ function App() {
             const here = readPath(window.location.pathname)
             if (here.screen === "attempt" && here.id === null) navigate(attemptPath(completed.analysis_id, here.tab, here.sub), { replace: true })
             else if (landOn) navigate(attemptPath(completed.analysis_id, landOn.tab, landOn.sub))
-            setExported(false)
             // only sync an override back
             if (jdOverride !== undefined) setJobDescription(jd)
             // restore docs already generated for this analysis so tabs don't wipe them
@@ -289,7 +288,6 @@ function App() {
             setDecisions({})
             setDocs({ cv: "", cover_letter: gen.data.cover_letter_text || "" })
             navigate(attemptPath(gen.data.analysis_id, "documents", "cover-letter"))
-            setExported(false)
             const hist = await api.get("/analysis/history")
             setHistory(hist.data)
             return { analysisId: gen.data.analysis_id, result: newResult }
@@ -347,7 +345,6 @@ function App() {
                 const coverLetterOnly = res.data.attempt_type === "cover_letter_only"
                 navigate(attemptPath(res.data.id, coverLetterOnly ? "documents" : "review", coverLetterOnly ? "cover-letter" : ""))
             }
-            setExported(false)
         } catch (err) {
             setError(getError(err))
             if (stay) navigate("/", { replace: true })
@@ -522,10 +519,10 @@ function App() {
             return <>
                 <SubNav attemptId={attemptId} tab="documents" current={route.sub} />
                 {route.sub === "cover-letter"
-                    ? <DocumentGenerator type="cover-letter" result={result} provider={provider} localEndpoint={localEndpoint} decisions={decisions} analysisId={analysisId} text={docs.cover_letter} setText={t => setDocs({ ...docs, cover_letter: t })} onExport={() => setExported(true)} fullName={fullName} company={jobMatch.company} onChangeJobDescription={refreshJobDescription} />
+                    ? <DocumentGenerator type="cover-letter" result={result} provider={provider} localEndpoint={localEndpoint} decisions={decisions} analysisId={analysisId} text={docs.cover_letter} setText={t => setDocs({ ...docs, cover_letter: t })} fullName={fullName} company={jobMatch.company} onChangeJobDescription={refreshJobDescription} />
                     : isCoverLetterOnlyAttempt
                         ? <><h2 className="view-title">Generate Tailored CV</h2>{gate(FileEdit, "A Tailored CV is built from rewrite suggestions, which need a full resume analysis first.", { tab: "documents", sub: "cv" })}</>
-                        : <DocumentGenerator type="cv" result={result} provider={provider} localEndpoint={localEndpoint} decisions={decisions} analysisId={analysisId} text={docs.cv} setText={t => setDocs({ ...docs, cv: t })} onExport={() => setExported(true)} fullName={fullName} />}
+                        : <DocumentGenerator type="cv" result={result} provider={provider} localEndpoint={localEndpoint} decisions={decisions} analysisId={analysisId} text={docs.cv} setText={t => setDocs({ ...docs, cv: t })} fullName={fullName} />}
             </>
         }
         if (route.tab === "progress") {
@@ -562,39 +559,13 @@ function App() {
             {route.screen === "attempt" && !result && <p className="muted opening-attempt" role="status">Opening the attempt…</p>}
 
             {(route.screen === "setup" || route.screen === "sample") && <>
-                <PipelineStepper file={file} busy={busy} result={result} docs={docs} exported={exported} />
+                <div className="setup-history"><Link to="/history"><History size={16}/> Past attempts <NotificationBadge count={notifSummary.unread_total}/></Link></div>
                 {result && !busy && <p className="setup-back"><Link to={attemptPath(attemptId, "review")}><ArrowLeft size={14} aria-hidden="true" /> Back to the open attempt</Link></p>}
-                <div className="model-bar">
-                    <label>AI Provider
-                        <select className="input-field" value={provider} onChange={e => setProvider(e.target.value)}>
-                            {visibleProviders.map(p => <option key={p.key} value={p.key}>{p.label}</option>)}
-                        </select>
-                    </label>
-                    <label className="toggle-wrap"><button type="button" role="switch" aria-checked={useCritic} className={`toggle-track ${useCritic ? "active" : ""}`} onClick={() => setUseCritic(!useCritic)}><span className="toggle-thumb" /></button>Agentic Self-Correction</label>
-                    {provider === "local" && <div className="local-endpoint-field">
-                        <input className="input-field" aria-label="Local model endpoint" value={localEndpoint} onChange={e => setLocalEndpoint(e.target.value)} placeholder="Local API Endpoint" />
-                        <small className="muted">Must be reachable by the server, not just your browser. Defaults to your machine's Ollama if you're running this app locally — for a hosted deployment, expose your local model with a tunnel (e.g. ngrok, Tailscale Funnel, Cloudflare Tunnel) and paste that URL here.</small>
-                    </div>}
-                    <Link className="btn-secondary model-bar-history" to="/history"><History size={13} aria-hidden="true" /> Past attempts<NotificationBadge count={notifSummary.unread_total} /></Link>
-                </div>
-                {providerMeta?.byok && <div className="card key-card">
-                    <span className="section-label"><KeyRound size={13} /> {providerMeta.label.replace(" (Own Key)", "")} API Key</span>
-                    {status[provider]
-                        ? <>
-                            <p className="muted">A key is saved for your account and will be used for your requests only.</p>
-                            <button className="btn-destructive" disabled={keyBusy} onClick={removeKey}>Remove key</button>
-                        </>
-                        : <>
-                            <p className="muted">Add your own key to use {providerMeta.label.replace(" (Own Key)", "")} — it's encrypted and tied to your account, used only for your own requests, never shared with other users.</p>
-                            <div className="two-col">
-                                <input className="input-field" type="password" aria-label={`${providerMeta.label.replace(" (Own Key)", "")} API key`} value={apiKey} onChange={e => setApiKey(e.target.value)} placeholder={`Paste your ${providerMeta.label.replace(" (Own Key)", "")} API key`} />
-                                <button className="btn-primary" disabled={keyBusy || !apiKey.trim()} onClick={saveKey}>Save Key</button>
-                            </div>
-                        </>}
-                    {keyMessage && <p className="error-msg">{keyMessage}</p>}
-                </div>}
-                <ResumeSetup file={file} setFile={setFile} jobDescription={jobDescription} setJobDescription={setJobDescription} onAnalyse={() => analyse()} onQuickCoverLetter={generateCoverLetterOnly} busy={busy || needsKey} quickBusy={quickBusy || needsKey} preview={<ParsePreview upload={upload} />} />
-                {needsKey && <p className="warning-strip">Add a {providerMeta.label.replace(" (Own Key)", "")} API key above, or switch to Default (Free), before analysing.</p>}
+                <ResumeSetup file={file} setFile={setFile} jobDescription={jobDescription} setJobDescription={setJobDescription}
+                    onAnalyse={() => analyse()} onQuickCoverLetter={generateCoverLetterOnly} busy={busy} quickBusy={quickBusy}
+                    needsKey={needsKey || !statusLoaded || keyBusy} upload={upload} guest={user.is_guest}
+                    preview={<ParsePreview upload={upload} retry={() => startUpload(file).catch(() => {})}/>}
+                    settings={<AnalysisSettings {...{ provider, setProvider, visibleProviders, useCritic, setUseCritic, localEndpoint, setLocalEndpoint, providerMeta, status, keyBusy, removeKey, apiKey, setApiKey, saveKey, keyMessage, needsKey }} />} />
                 {progress && <AnalysisProgress progress={progress} />}
                 {!result && !busy && <details className="card"><summary>Mentor Feedback &amp; Review Sessions<NotificationBadge count={notifSummary.unread_total} /></summary><div className="prelim-panels"><SessionJoin /><FeedbackInbox showTitle={false} unreadByType={notifSummary.by_attempt_type} onDocumentAccepted={(documentType, text) => setDocs(d => ({ ...d, [documentType]: text }))} /></div></details>}
             </>}

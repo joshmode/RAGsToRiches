@@ -2,9 +2,9 @@ import { useState } from "react"
 import { useAuth } from "../context/AuthContext"
 import { getError } from "../lib/errors"
 
-export function AuthCard({ id }) {
+export function AuthCard({ id, initialRegister }) {
     const { login, register, continueAsGuest } = useAuth()
-    const [tab, setTab] = useState("login")
+    const [tab, setTab] = useState(initialRegister ? "register" : "login")
     const [form, setForm] = useState({ username: "", password: "", display_name: "", email: "", confirm: "", role: "candidate" })
     const [error, setError] = useState("")
     const [busy, setBusy] = useState(false)
@@ -47,9 +47,9 @@ export function AuthCard({ id }) {
         <section className="auth-card" id={id}>
             <h2>Sign in to RAGsToRiches</h2>
             <p className="auth-sub">An account keeps your attempts, documents and mentor feedback.</p>
-            <div className="auth-tabs" role="tablist" aria-label="Sign in or register">
-                <button type="button" role="tab" aria-selected={tab === "login"} className={`auth-tab ${tab === "login" ? "active" : ""}`} onClick={() => { setTab("login"); setError("") }}>Sign In</button>
-                <button type="button" role="tab" aria-selected={tab === "register"} className={`auth-tab ${tab === "register" ? "active" : ""}`} onClick={() => { setTab("register"); setError("") }}>Register</button>
+            <div className="auth-tabs" role="group" aria-label="Sign in or register">
+                <button type="button" aria-pressed={tab === "login"} className={`auth-tab ${tab === "login" ? "active" : ""}`} onClick={() => { setTab("login"); setError("") }}>Sign In</button>
+                <button type="button" aria-pressed={tab === "register"} className={`auth-tab ${tab === "register" ? "active" : ""}`} onClick={() => { setTab("register"); setError("") }}>Register</button>
             </div>
             <form onSubmit={submit}>
                 {tab === "register" && <>
