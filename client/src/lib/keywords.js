@@ -24,3 +24,11 @@ export function keywordsGained(result, decisions = {}) {
     }
     return [...gained]
 }
+
+export function keywordGroups(result,choices={},overridden=new Set()) {
+    const missingTerms = new Set(result.missing_keywords || [])
+    const accepted = Object.fromEntries(Object.entries(choices).filter(([id])=>!overridden.has(id)))
+    const gained = keywordsGained(result,accepted)
+    const present = (result.jd_keywords || []).filter(term=>!missingTerms.has(term))
+    return {present,gained,missing:[...missingTerms].filter(term=>!gained.includes(term))}
+}

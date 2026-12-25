@@ -3,7 +3,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 
-import { keywordsGained, kwFreqs } from "./keywords.js"
+import { keywordsGained, kwFreqs, keywordGroups } from "./keywords.js"
 
 test("keywords ending in symbols are found", () => {
     const text = "Shipped services in C++ and C#, then ported them to .NET"
@@ -29,4 +29,12 @@ test("only accepted rewrites count toward the keywords gained", () => {
     }
     assert.deepEqual(keywordsGained(result, { a: true, b: false, c: true }), ["Python"])
     assert.deepEqual(keywordsGained(result, {}), [])
+})
+test("distinct gains are scoped to effective edits",()=>{
+    const result={jd_keywords:[..."abcdefghij"],missing_keywords:[..."ghij"],
+        rewrites:{A:[{id:"1",keywords_added:[..."ghg"].map(keyword=>({keyword}))}]}}
+    for(const [keys,expected] of [[[],[6,2,2]],[["1"],[6,0,4]]]) {
+        const {present,gained,missing}=keywordGroups(result,{1:true},new Set(keys))
+        assert.deepEqual([present.length,gained.length,missing.length],expected)
+    }
 })

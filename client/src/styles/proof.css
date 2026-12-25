@@ -202,3 +202,33 @@ blockquote {border-left:3px solid var(--c-primary);padding-left:16px;margin:1rem
     .proof-note .paper-title{margin-top:16px}
 }
 @media(max-height:580px){.proof-decisions,.source-column,.app-header,.mentor-pdf-sticky,.cl-workspace-right{position:static}}
+.report-desk {display:grid;grid-template-columns:minmax(0,40fr) minmax(0,60fr);gap:5%;padding:20px 0 40px}
+.report-desk>section+section,.report-desk>div+div {border-left:1px solid var(--c-border);padding-left:7%}
+.report-desk .paper-title {font-size:clamp(2.5rem,5vw,4.25rem);margin-bottom:32px}
+.report-desk h2 {font:400 2rem/1.2 var(--paper-type);margin:0 0 24px}
+.report-desk p {margin-block:12px}
+.display-value {font:400 clamp(4.25rem,9vw,8.5rem)/1.15 var(--paper-type);letter-spacing:-.06em}
+.display-value small,.display-value em {font-size:.36em;letter-spacing:-.02em}
+.display-value em,.gain-note {color:var(--c-primary-ink)}
+.report-desk progress {width:95%;accent-color:var(--c-primary)}
+.report-caption,.gain-note {font:400 1.5rem/1.4 var(--paper-type);padding:10px 0}
+.gain-note {font-style:italic}
+.term-list h2 {font:650 1.125rem var(--font-ui);margin-bottom:12px;border-top:1px solid var(--c-border);padding-top:22px}
+.term-list h2:first-child{border-top:0;padding-top:0}
+.term-list ul {display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.term-list ul,.term-list details,.term-list p {list-style:none;font:1.375rem/1.45 var(--paper-type);margin:10px 0}
+.term-list small,.compare-table small {font:400 .875rem/1.5 var(--font-ui);color:var(--c-text-muted)}
+.term-list summary small {float:right;color:var(--c-primary)}
+.report-desk details {margin:20px 0;border-top:1px solid var(--c-border)}
+.rubric {margin:24px 0}
+.rubric p {margin:0;padding:14px 0;border-block-start:1px solid var(--c-border)}
+.compare-table {width:100%;table-layout:fixed;border-collapse:collapse;margin-bottom:12px}
+.compare-table th,.compare-table td {text-align:left;padding:14px 6px;border-bottom:1px solid var(--c-border);white-space:normal}
+.compare-table small {display:block}
+.compare-table td:last-child {background:var(--c-primary-soft);color:var(--c-primary-ink);font-weight:600}
+.job-match-action {background:var(--c-primary);color:var(--on-blue)}
+@media(max-width:900px){
+    .report-desk{display:block;padding-block:0}
+    .report-desk>section+section,.report-desk>div+div{border:none;padding:24px 0}
+    .compare-table{font-size:.875rem}
+}

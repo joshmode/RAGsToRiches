@@ -524,12 +524,12 @@ function App() {
         }
         if (pending) return <div className="card muted">This fills in when the analysis finishes. Suggestions are already arriving under Review.</div>
         if (route.tab === "job-fit") {
-            return <JobFit result={result} decisions={decisions} jobMatching={{
+            return <JobFit result={result} session={session} jobMatching={{
                 provider, localEndpoint, jobMatch, setJobMatch,
                 onReanalyse: jd => analyse(jd),
                 onGenerateCV: jd => generateCVFromJobMatch(jd),
                 onGenerateCoverLetter: jd => generateCoverLetterFromJobMatch(jd),
-                analysing: busy || session.blocked, busyAction: jmBusy,
+                blocked: session.blocked || !file, analysing: busy, busyAction: jmBusy,
             }} />
         }
         if (route.tab === "documents") {
@@ -546,7 +546,7 @@ function App() {
             return <>
                 {isCoverLetterOnlyAttempt
                     ? <><h2 className="view-title">Progress</h2>{gate(BarChart3, "Score trends, job fit and section-strength insights need a full resume analysis.", { tab: "progress" })}</>
-                    : <Insights result={result} history={history} decisions={decisions} />}
+                    : <Insights result={result} history={history} decisions={Object.fromEntries(Object.entries(decisions).filter(([id])=>!session.overridden.has(id)))} />}
                 <AttemptHistory compact history={history} onOpenAttempt={openHistoryAttempt} unreadById={notifSummary.by_analysis_id} />
             </>
         }

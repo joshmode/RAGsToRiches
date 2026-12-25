@@ -4,7 +4,7 @@ import api from "../../api/client"
 import { getError } from "../../lib/errors"
 import { KeywordGap } from "./KeywordGap"
 
-export function JobMatching({ result, provider, localEndpoint, jobMatch, setJobMatch, onReanalyse, onGenerateCV, onGenerateCoverLetter, analysing, busyAction }) {
+export function JobMatching({ blocked, result, provider, localEndpoint, jobMatch, setJobMatch, onReanalyse, onGenerateCV, onGenerateCoverLetter, analysing, busyAction }) {
     const { url, scraped, jobId, comparison, linkedinUrl, liProfile, company } = jobMatch
     const [compareBusy, setCompareBusy] = useState(false)
     const [scrapeBusy, setScrapeBusy] = useState(false)
@@ -12,16 +12,16 @@ export function JobMatching({ result, provider, localEndpoint, jobMatch, setJobM
     const [error, setError] = useState("")
     // a compare() in flight when a newer analysis lands mustn't overwrite it
     const curIdRef = useRef(result.analysis_id)
-    useEffect(() => { curIdRef.current = result.analysis_id }, [result.analysis_id])
+    useEffect(() => { curIdRef.current = result.analysis_id; return () => { curIdRef.current = null } }, [result.analysis_id])
 
-    function patch(fields) { setJobMatch(prev => ({ ...prev, ...fields })) }
+    function patch(fields) { if (curIdRef.current==null) return; setJobMatch(prev => ({ ...prev, ...fields })) }
 
     async function scrape() {
         setScrapeBusy(true)
         setError("")
         try {
             const res = await api.post("/scrape/jd", { url })
-            patch({ scraped: res.data.text || "", jobId: res.data.job_id || null })
+            patch({ comparison:null, scraped: res.data.text || "", jobId: res.data.job_id || null })
         } catch (err) { setError(getError(err)) } finally { setScrapeBusy(false) }
     }
 
@@ -55,16 +55,16 @@ export function JobMatching({ result, provider, localEndpoint, jobMatch, setJobM
 
     const profileError = liProfile?.error
     const activeJD = scraped || result.job_description || ""
-    const anyShortcutBusy = analysing || busyAction !== "" || compareBusy
+    const anyShortcutBusy = blocked || analysing || busyAction !== "" || compareBusy
 
     return <section className="job-matching-page">
-        <h3 className="doc-subhead">Check another job</h3>
+
         <p className="muted">Paste a job ad's link to see how this resume covers it, then re-analyse or write documents for that job.</p>
         <div className="scrape-row">
-            <input className="input-field" aria-label="Job ad link" value={url} onChange={e => patch({ url: e.target.value })} placeholder="Enter Job Description URL" />
-            <button className="job-match-action" onClick={scrape} disabled={scrapeBusy}>{scrapeBusy ? <><span className="spinner" />Scraping…</> : "Scrape"}</button>
+            <input className="input-field" aria-label="Job ad link" value={url} onChange={e => patch({ url: e.target.value, scraped:"", comparison:null, jobId:null })} placeholder="Enter Job Description URL" />
+            <button className="job-match-action" onClick={scrape} disabled={scrapeBusy}>{scrapeBusy ? <><span className="spinner" />Reading…</> : "Read job ad"}</button>
         </div>
-        {scraped && <textarea className="input-field document-editor" aria-label="Scraped job description" value={scraped} onChange={e => patch({ scraped: e.target.value })} />}
+        {scraped && <textarea className="input-field document-editor" aria-label="Scraped job description" value={scraped} onChange={e => patch({ scraped: e.target.value, comparison:null })} />}
         {error && <p className="error-msg">{error}</p>}
 
         <button className="job-match-action job-match-compare" onClick={compare} disabled={compareBusy || (!scraped && !result.job_description)}>
@@ -88,7 +88,7 @@ export function JobMatching({ result, provider, localEndpoint, jobMatch, setJobM
                 <button className="job-match-action" onClick={() => onReanalyse(activeJD)} disabled={anyShortcutBusy}>
                     {analysing ? <><span className="spinner" />Reanalysing…</> : <><RotateCw size={15} /> Reanalyse Resume</>}
                 </button>
-                <button className="job-match-action" onClick={() => onGenerateCV(activeJD)} disabled={anyShortcutBusy}>
+                <button className="job-match-action" onClick={() => { if (window.confirm("Start a review for this job and use its undecided, unflagged suggestions in a new CV?")) onGenerateCV(activeJD) }} disabled={anyShortcutBusy}>
                     {busyAction === "cv" ? <><span className="spinner" />Generating…</> : <><FileEdit size={15} /> Generate Tailored CV</>}
                 </button>
                 <button className="job-match-action" onClick={() => onGenerateCoverLetter(activeJD)} disabled={anyShortcutBusy}>

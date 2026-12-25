@@ -23,26 +23,26 @@ export function AttemptHistory({ history, onOpenAttempt, unreadById = {}, compac
         {!visible.length && <p className="muted">{tab === "resume" ? "No resume analyses yet - analyse a resume to start building your history." : "No cover letters yet - generate one to start building your history."}</p>}
         {visible.length > 0 && <div className="card mentor-history-table-wrap"><table><thead><tr>
             {tab === "resume"
-                ? <><th>Attempt</th><th>Score</th><th>Date</th><th /></>
+                ? <><th>Résumé</th><th>Score</th><th>Date</th><th /></>
                 : <><th>Company</th><th>Attempt</th><th>Job Fit</th><th>Date</th><th /></>}
         </tr></thead><tbody>
             {tab === "resume" && resumeAtts.map((item, index) => {
                 const unread = !!unreadById[item.id]
                 return <tr key={item.id} className={unread ? "history-row-unread-user" : ""}>
-                    <td>#{resumeAtts.length - index}</td>
+                    <td>{item.company || "Review"} #{resumeAtts.length - index} {unread && <span>· Unread</span>}</td>
                     <td>{item.score}/100</td>
                     <td>{formatDateTime(item.created_at)}</td>
-                    <td><button className="btn-secondary btn-small" onClick={() => onOpenAttempt(item.id)}>Open</button></td>
+                    <td><button className="btn-secondary btn-small" aria-label={"Open "+(item.company || "attempt")+" "+formatDateTime(item.created_at)+" #"+item.id} onClick={() => onOpenAttempt(item.id)}>Open</button></td>
                 </tr>
             })}
             {tab === "cover_letter" && clAtts.map(item => {
                 const unread = !!unreadById[item.id]
                 return <tr key={item.id} className={unread ? "history-row-unread-user" : ""}>
-                    <td><Building2 size={12} /> {item.company || "Company not detected"}</td>
+                    <td><Building2 size={12} /> {item.company || "Company not detected"} {unread && "· Unread"}</td>
                     <td>#{clNumberOf[item.id]}</td>
                     <td>{item.match_pct != null ? `${item.match_pct}%` : "—"}</td>
                     <td>{formatDateTime(item.created_at)}</td>
-                    <td><button className="btn-secondary btn-small" onClick={() => onOpenAttempt(item.id)}>Open</button></td>
+                    <td><button className="btn-secondary btn-small" aria-label={"Open "+(item.company || "attempt")+" "+formatDateTime(item.created_at)+" #"+item.id} onClick={() => onOpenAttempt(item.id)}>Open</button></td>
                 </tr>
             })}
         </tbody></table></div>}
