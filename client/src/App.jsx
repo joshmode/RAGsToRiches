@@ -165,8 +165,26 @@ function App() {
         change(value)
     }
 
+    const mentorGuard=useRef(null)
+    async function respondToMentor(item,status,send) {
+        const replace=status==="accepted" && item.feedback_type!=="comment"
+        if (replace && drafts.dirty() && !window.confirm("Save your draft and apply the mentor’s changes?")) return
+        drafts.setGenerating(true)
+        try {
+            if (replace && !await drafts.flush()) throw new Error("Save your draft before applying this change.")
+            const response=await send()
+            const {document_type:type,content}=response.data
+            if (replace && analysisId && item.analysis_id===analysisId && ["cv","cover_letter"].includes(type) && typeof content==="string")
+                drafts.replace(type,content)
+            await session.refreshFeedback()
+            refreshNotifs()
+            return response
+        } finally { drafts.setGenerating(false) }
+    }
+
     function canLeave() {
-        if (drafts.generating || loadingDocs || drafts.dirty()) {
+        if (mentorGuard.current && !mentorGuard.current()) return false
+        if (busy || quickBusy || drafts.generating || loadingDocs || drafts.dirty()) {
             drafts.flush()
             toast("Finish saving your document before leaving this review.", "error")
             return false
@@ -249,6 +267,7 @@ function App() {
         try {
             const { resumeId, parsed } = await uploaded(target)
             const base = { parsed_resume: parsed, job_description: jd, raw_text: parsed.raw_text }
+            let opened=false
             const streamed = []
             const completed = await runAnalysis({
                 resume_id: resumeId,
@@ -259,14 +278,16 @@ function App() {
             }, event => {
                 setProgress(prev => advanceProgress(prev, event))
                 if (event.stage !== "chunk" || !event.rewrites?.length) return
-                const first = !streamed.length
                 streamed.push(...event.rewrites)
                 // the review opens on the first batch and fills in as the rest land
                 if (!session.isCurrent(token)) return
                 const partial = { ...base, contact: parsed.contact, sections: parsed.sections, rewrites: groupRewrites(streamed, parsed.sections), partial: true }
                 session.stage(partial)
                 setResult(partial)
-                if (landOn && (first || readPath(window.location.pathname).screen !== "attempt") && session.snapshot().rows.length) navigate(attemptPath(null, landOn.tab, landOn.sub))
+                if (landOn && !opened && session.snapshot().rows.length) {
+                    opened=true
+                    navigate(attemptPath(null, landOn.tab, landOn.sub))
+                }
             })
             if (!session.isCurrent(token)) return null
             const newResult = { ...completed, ...base }
@@ -276,7 +297,7 @@ function App() {
             // the streamed attempt's url takes its id, on whichever tab is open now
             const here = readPath(window.location.pathname)
             if (here.screen === "attempt" && here.id === null) navigate(attemptPath(completed.analysis_id, here.tab, here.sub), { replace: true })
-            else if (landOn) navigate(attemptPath(completed.analysis_id, landOn.tab, landOn.sub))
+            else if (!opened && (landOn || here.screen==="attempt")) navigate(attemptPath(completed.analysis_id, landOn?.tab || "review", landOn?.sub))
             // only sync an override back
             if (jdOverride !== undefined) setJobDescription(jd)
             // restore docs already generated for this analysis so tabs don't wipe them
@@ -443,7 +464,7 @@ function App() {
                 rewrite_decisions: acceptAll,
                 acc_map: {},
             })
-            drafts.replace("cv",res.data.cv_text)
+            setDocs(prev=>({...prev,cv:res.data.cv_text}))
             toast(flagged
                 ? `Tailored CV generated. ${flagged} flagged suggestion${flagged === 1 ? " was" : "s were"} left out, review ${flagged === 1 ? "it" : "them"} under Review`
                 : "New attempt analysed and Tailored CV generated from Job Fit")
@@ -522,7 +543,7 @@ function App() {
         return <>
             <ToastHost />
             <AppHeader user={user} onLogout={() => { if (canLeave()) logout() }} onDeleteAccount={() => setDeleting(true)} />
-            <main id="content" tabIndex={-1} className="app-container"><MentorDashboard /></main>
+            <main id="content" tabIndex={-1} className="app-container"><MentorDashboard guard={mentorGuard} /></main>
             {deleteDialog}
         </>
     }
@@ -572,7 +593,7 @@ function App() {
             </>
         }
         return <>
-            <FeedbackInbox analysisId={attemptId} attemptType={result?.attempt_type} unreadByType={notifSummary.by_attempt_type} onDocumentAccepted={(documentType, text) => setDocs(d => ({ ...d, [documentType]: text }))} />
+            <FeedbackInbox analysisId={attemptId} attemptType={result?.attempt_type} unreadByType={notifSummary.by_attempt_type} blocked={pending || loadingDocs || drafts.generating || busy} onStatus={respondToMentor} />
             <SessionJoin />
         </>
     }
@@ -593,7 +614,9 @@ function App() {
                     <Link to={attemptPath(analysisId,"documents",type==="cv"?"cv":"cover-letter")}>Open draft</Link>
                 </div>
             })}
-            {error && <p className="warning-strip" role="alert">{error}</p>}
+            {error && <div className="warning-strip" role="alert">{error}
+                {pending && !busy && <p>This partial review could not be saved. Retrying starts a new review. <button className="btn-ghost" onClick={()=>analyse()}>Retry analysis</button></p>}
+            </div>}
             {inAttempt && (session.feedbackError || ["unsaved","load-error"].includes(session.status)) && <div className="save-report" role="status">
                 {session.status==="load-error" ? "Couldn’t load prior decisions. Changes are paused." : session.status==="unsaved" ? "Unsaved decisions" : ""}
                 {["unsaved","load-error"].includes(session.status) && <button className="btn-ghost" onClick={session.retry}>Retry</button>}
@@ -619,7 +642,7 @@ function App() {
                     preview={<ParsePreview upload={upload} retry={() => startUpload(file).catch(() => {})}/>}
                     settings={<AnalysisSettings {...{ provider, setProvider:v=>changeSetup(setProvider,v), visibleProviders, useCritic, setUseCritic:v=>changeSetup(setUseCritic,v), localEndpoint, setLocalEndpoint, providerMeta, status, keyBusy, removeKey, apiKey, setApiKey, saveKey, keyMessage, needsKey }} />} />
                 {progress && <AnalysisProgress progress={progress} />}
-                {!result && !busy && <details className="card"><summary>Mentor Feedback &amp; Review Sessions<NotificationBadge count={notifSummary.unread_total} /></summary><div className="prelim-panels"><SessionJoin /><FeedbackInbox showTitle={false} unreadByType={notifSummary.by_attempt_type} onDocumentAccepted={(documentType, text) => setDocs(d => ({ ...d, [documentType]: text }))} /></div></details>}
+                {!result && !busy && <details className="card"><summary>Mentor Feedback &amp; Review Sessions<NotificationBadge count={notifSummary.unread_total} /></summary><div className="prelim-panels"><SessionJoin /><FeedbackInbox showTitle={false} unreadByType={notifSummary.by_attempt_type} blocked={pending || loadingDocs || drafts.generating || busy} onStatus={respondToMentor} /></div></details>}
             </>}
         </main>
     </>

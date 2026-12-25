@@ -1,3 +1,5 @@
+import { latestRequest } from "../../lib/feedback"
+import { AccessibleDialog } from "../../components/AccessibleDialog"
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import ReactMarkdown from "react-markdown"
@@ -17,7 +19,7 @@ import { CoverLetterWorkspace } from "./CoverLetterWorkspace"
 
 const PdfViewer = lazy(() => import("../../components/PdfViewer"))
 
-export function CandidateDetail({ candidate, onBack, notifSummary, refreshNotifs }) {
+export function CandidateDetail({ guard, candidate, onBack, notifSummary, refreshNotifs }) {
     const [history, setHistory] = useState(null)
     const [analysis, setAnalysis] = useState(null)
     const [diffFrom, setDiffFrom] = useState("")
@@ -51,6 +53,36 @@ export function CandidateDetail({ candidate, onBack, notifSummary, refreshNotifs
     // floating compose button for feedback unrelated to any suggestion
     const [composeOpen, setComposeOpen] = useState(false)
 
+    const [begin]=useState(latestRequest)
+    const [sending,setSending]=useState(false)
+    const draft=useRef(null)
+    const trigger=useRef(null)
+    function mayLeave(all=true) {
+        if (draft.current==="sending" || sending) return false
+        return !(draft.current || (all && dirty)) || window.confirm("Discard unsent feedback?")
+    }
+    useEffect(()=>{
+        guard.current=mayLeave
+        function warn(e) {
+            if(draft.current || dirty || sending){e.preventDefault();e.returnValue=true}
+        }
+        window.addEventListener("beforeunload",warn)
+        return ()=>{guard.current=null;window.removeEventListener("beforeunload",warn)}
+    })
+    function resetWorkspace() {
+        if(!mayLeave()) return false
+        draft.current=null
+        setComposerKey(null)
+        setSectionEdit(null)
+        setReviseFrom(null)
+        setAnalysis(null)
+        setDirty(false)
+        setDiff(null)
+        setMoreOpen(false)
+        setError("")
+        prevMode.current=null
+        return begin()
+    }
     const load = useCallback(async () => {
         try {
             const [historyRes, sentRes] = await Promise.all([
@@ -64,8 +96,11 @@ export function CandidateDetail({ candidate, onBack, notifSummary, refreshNotifs
     useEffect(() => { load() }, [load])
 
     async function openAnalysis(id) {
+        const current=resetWorkspace()
+        if(!current) return
         try {
             const res = await api.get(`/mentor/candidates/${candidate.id}/analyses/${id}`)
+            if(!current()) return
             setAnalysis(res.data)
             setDiff(null)
             setHistoryOpen(false)
@@ -76,12 +111,15 @@ export function CandidateDetail({ candidate, onBack, notifSummary, refreshNotifs
             prevMode.current = null
             // viewing clears unread state on the mentor side too
             api.post("/notifications/mark-read", { analysis_id: id }).then(refreshNotifs).catch(() => {})
-        } catch (err) { setError(getError(err)) }
+        } catch (err) { if(current()) setError(getError(err)) }
     }
 
     // forces the pdf back to original so the auto-jump shows the right page
     function startEdit(itemId, reuse = null) {
         if (composerKey === itemId && !reuse) { cancelEdit(); return }
+        if(!mayLeave(false)) return
+        draft.current=null
+        trigger.current=document.activeElement
         setSectionEdit(null)
         setReviseFrom(reuse)
         if (prevMode.current === null) prevMode.current = previewMode
@@ -90,6 +128,9 @@ export function CandidateDetail({ candidate, onBack, notifSummary, refreshNotifs
     }
     function startSectionEdit(sectionName, reuse = null) {
         if (sectionEdit === sectionName && !reuse) { cancelEdit(); return }
+        if(!mayLeave(false)) return
+        draft.current=null
+        trigger.current=document.activeElement
         setComposerKey(null)
         setReviseFrom(reuse)
         if (prevMode.current === null) prevMode.current = previewMode
@@ -97,6 +138,9 @@ export function CandidateDetail({ candidate, onBack, notifSummary, refreshNotifs
         setSectionEdit(sectionName)
     }
     function cancelEdit() {
+        if(!mayLeave(false)) return
+        draft.current=null
+        trigger.current?.focus()
         setComposerKey(null)
         setSectionEdit(null)
         setReviseFrom(null)
@@ -145,20 +189,25 @@ export function CandidateDetail({ candidate, onBack, notifSummary, refreshNotifs
 
     async function runDiff() {
         if (!diffFrom || !diffTo) return
+        const current=resetWorkspace()
+        if(!current) return
         try {
             const res = await api.get(`/mentor/candidates/${candidate.id}/diff?from=${diffFrom}&to=${diffTo}`)
+            if(!current()) return
             setDiff(res.data)
             setAnalysis(null)
             // same cleanup openAnalysis() does keeps the fab hidden until one is reopened
             setComposerKey(null)
             setSectionEdit(null)
             prevMode.current = null
-        } catch (err) { setError(getError(err)) }
+        } catch (err) { if(current()) setError(getError(err)) }
     }
 
     // Done sends the edits on as a suggestion
     async function doneEditing() {
+        if (sending) return
         if (!dirty) { setPreviewMode("original"); return }
+        setSending(true)
         try {
             await api.post("/mentor/feedback", {
                 candidate_id: candidate.id,
@@ -175,10 +224,11 @@ export function CandidateDetail({ candidate, onBack, notifSummary, refreshNotifs
             setPreviewMode("original")
             toast("Suggested edits sent to candidate")
             await load()
-        } catch (err) { setError(getError(err)) }
+        } catch (err) { setError(getError(err)) } finally {setSending(false)}
     }
 
     function discardEditing() {
+        if (!window.confirm("Discard your preview edits?")) return
         setEdited(previewMd)
         setDirty(false)
         setPreviewMode("original")
@@ -239,15 +289,15 @@ export function CandidateDetail({ candidate, onBack, notifSummary, refreshNotifs
 
     return <section className="mentor-workspace">
         <div className="detail-head">
-            <button className="btn-secondary" onClick={onBack}>← All candidates</button>
+            <button className="btn-secondary" onClick={()=>{if(mayLeave()) {begin();onBack()}}}>← All candidates</button>
             <h3 className="detail-title">{candidate.name}</h3>
             {/* More sits beside All Candidates, not under the pdf */}
             {historyTab === "resume" && analysis && !diff && <button className="btn-secondary btn-small mentor-more-toggle-btn" onClick={() => setMoreOpen(!moreOpen)}>{moreOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />} More</button>}
         </div>
         {error && <p className="warning-strip">{error}</p>}
         <div className="history-type-toggle">
-            <button className={historyTab === "resume" ? "active" : ""} onClick={() => setHistoryTab("resume")}>Resume Analysis<NotificationBadge count={candidateBadges.resume_analysis} /></button>
-            <button className={historyTab === "cover_letter" ? "active" : ""} onClick={() => { cancelEdit(); setMoreOpen(false); setHistoryTab("cover_letter") }}>Cover Letters<NotificationBadge count={candidateBadges.cover_letter_only} /></button>
+            <button className={historyTab === "resume" ? "active" : ""} onClick={() => {if(historyTab!=="resume" && resetWorkspace()) setHistoryTab("resume")}}>Resume Analysis<NotificationBadge count={candidateBadges.resume_analysis} /></button>
+            <button className={historyTab === "cover_letter" ? "active" : ""} onClick={() => { if(historyTab!=="cover_letter" && resetWorkspace()) setHistoryTab("cover_letter") }}>Cover Letters<NotificationBadge count={candidateBadges.cover_letter_only} /></button>
         </div>
         {historyTab === "resume" && analysis && !diff && moreOpen && <div className="card mentor-more-panel">
             <div className="mentor-more-tabs">
@@ -285,7 +335,7 @@ export function CandidateDetail({ candidate, onBack, notifSummary, refreshNotifs
                 </div>
             )) : <p className="muted">No cover letters generated yet.</p>)}
         </div>}
-        {historyTab === "cover_letter" && <CoverLetterWorkspace candidate={candidate} attempts={clAtts} sent={sent} onSent={load} unreadById={notifSummary?.by_analysis_id} />}
+        {historyTab === "cover_letter" && <CoverLetterWorkspace draft={draft} candidate={candidate} attempts={clAtts} sent={sent} onSent={load} unreadById={notifSummary?.by_analysis_id} />}
         {historyTab === "resume" && <div className="two-col">
             <div>
                 <details className="card mentor-history-card" open={historyOpen} onToggle={e => setHistoryOpen(e.currentTarget.open)}>
@@ -303,11 +353,11 @@ export function CandidateDetail({ candidate, onBack, notifSummary, refreshNotifs
                 <span className="section-label">Compare Revisions</span>
                 <div className="card">
                     <div className="composer-row">
-                        <select className="input-field" value={diffFrom} onChange={e => setDiffFrom(e.target.value)}>
+                        <select aria-label="Compare résumé from" className="input-field" value={diffFrom} onChange={e => {begin();setDiff(null);setDiffFrom(e.target.value)}}>
                             <option value="">Before…</option>
                             {analyses.map(a => <option key={a.id} value={a.id}>#{a.id} · {formatDateTime(a.created_at)} · {a.score_total}/100</option>)}
                         </select>
-                        <select className="input-field" value={diffTo} onChange={e => setDiffTo(e.target.value)}>
+                        <select aria-label="Compare résumé to" className="input-field" value={diffTo} onChange={e => {begin();setDiff(null);setDiffTo(e.target.value)}}>
                             <option value="">After…</option>
                             {analyses.map(a => <option key={a.id} value={a.id}>#{a.id} · {formatDateTime(a.created_at)} · {a.score_total}/100</option>)}
                         </select>
@@ -385,11 +435,11 @@ export function CandidateDetail({ candidate, onBack, notifSummary, refreshNotifs
                         )}
                     </div>
                     {previewMode === "rewritten" && <>
-                        <textarea className="input-field doc-editor mentor-preview-editor" value={edited} onChange={e => { setEdited(e.target.value); setDirty(e.target.value !== previewMd) }} />
+                        <textarea aria-label="Rewritten résumé" disabled={sending || !previewMd} className="input-field doc-editor mentor-preview-editor" value={edited} onChange={e => { setEdited(e.target.value); setDirty(e.target.value !== previewMd) }} />
                         <article className="card markdown-preview doc-preview"><ReactMarkdown>{edited}</ReactMarkdown></article>
                         <div className="mentor-preview-actions">
-                            <button className="btn-primary" onClick={doneEditing} disabled={!dirty}><Check size={15} /> Done</button>
-                            <button className="btn-ghost" onClick={discardEditing} disabled={!dirty}>Discard Without Saving</button>
+                            <button className="btn-primary" onClick={doneEditing} disabled={!dirty || sending}><Check size={15} /> Send preview to {candidate.name} · #{analysis.id}</button>
+                            <button className="btn-ghost" onClick={discardEditing} disabled={!dirty || sending}>Discard Without Saving</button>
                         </div>
                     </>}
                 </>}
@@ -398,15 +448,9 @@ export function CandidateDetail({ candidate, onBack, notifSummary, refreshNotifs
         </div>}
 
         {historyTab === "resume" && !composerKey && !sectionEdit && <button className="mentor-compose-fab" onClick={() => setComposeOpen(true)} title="Compose general feedback" aria-label="Compose general feedback"><PenSquare size={20} /></button>}
-        {historyTab === "resume" && composeOpen && createPortal(<div className="modal-overlay" onClick={() => setComposeOpen(false)}>
-            <div className="modal-panel" onClick={e => e.stopPropagation()}>
-                <div className="modal-head">
-                    <h3 className="modal-title">General Feedback</h3>
-                    <button className="btn-ghost modal-close" onClick={() => setComposeOpen(false)} title="Close" aria-label="Close"><X size={18} /></button>
-                </div>
-                <FeedbackComposer candidateId={candidate.id} analysisId={analysis?.id} prefill={null} onSent={() => { load(); setComposeOpen(false) }} />
-            </div>
-        </div>, document.body)}
+        {historyTab === "resume" && composeOpen && <AccessibleDialog title="General feedback" onClose={()=>{if(mayLeave(false)){draft.current=null;setComposeOpen(false)}}}>
+            <FeedbackComposer draft={draft} candidateName={candidate.name} candidateId={candidate.id} analysisId={analysis?.id} prefill={null} onSent={() => { load(); setComposeOpen(false) }} />
+        </AccessibleDialog>}
 
         {/* floating rather than inline */}
         {composerKey && editingItem && createPortal(<div className="floating-composer">
@@ -414,7 +458,7 @@ export function CandidateDetail({ candidate, onBack, notifSummary, refreshNotifs
                 <h4>Edit suggestion · {editingItem.section}</h4>
                 <button className="btn-ghost modal-close" onClick={cancelEdit} title="Close" aria-label="Close"><X size={16} /></button>
             </div>
-            <FeedbackComposer
+            <FeedbackComposer draft={draft} candidateName={candidate.name} key={JSON.stringify([composerKey,sectionEdit,reviseFrom?.id])}
                 candidateId={candidate.id} analysisId={analysis.id}
                 prefill={{
                     type: "edit", section: editingItem.section, original: editingItem.original,
@@ -435,7 +479,7 @@ export function CandidateDetail({ candidate, onBack, notifSummary, refreshNotifs
                 <h4>Edit section · {sectionEdit}</h4>
                 <button className="btn-ghost modal-close" onClick={cancelEdit} title="Close" aria-label="Close"><X size={16} /></button>
             </div>
-            <FeedbackComposer
+            <FeedbackComposer draft={draft} candidateName={candidate.name} key={JSON.stringify([composerKey,sectionEdit,reviseFrom?.id])}
                 candidateId={candidate.id} analysisId={analysis.id}
                 prefill={{
                     type: "section_edit", section: sectionEdit,
