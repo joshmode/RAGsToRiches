@@ -21,7 +21,7 @@ import { Landing } from "./views/Landing"
 import { ResumeSetup } from "./views/candidate/ResumeSetup"
 import { AnalysisProgress, advanceProgress } from "./views/candidate/AnalysisProgress"
 import { ParsePreview } from "./views/candidate/ParsePreview"
-import { ResultsSidebar } from "./views/candidate/ResultsSidebar"
+import { AttemptBar } from "./components/AttemptBar"
 import { AttemptHistory } from "./views/candidate/AttemptHistory"
 import { RewriteReview } from "./views/candidate/RewriteReview"
 import { ExtractedSections } from "./views/candidate/ExtractedSections"
@@ -40,13 +40,6 @@ const PROVIDER_OPTIONS = [
     { key: "local", label: "Local LLM", byok: false },
     { key: "demo", label: "Demo (offline sample answers)", byok: false },
 ]
-
-// remembered across reloads so auto-collapse stops fighting them
-const SIDEBAR_AUTO_COLLAPSE_DISABLED_KEY = "rtr_sidebar_auto_collapse_disabled"
-
-function readFlag(key) {
-    try { return localStorage.getItem(key) === "true" } catch { return false }
-}
 
 // streamed so suggestions arrive batch by batch. /run and polling stay for a browser
 // that can't read a response body as it arrives
@@ -102,13 +95,10 @@ function App() {
     const [quickBusy, setQuickBusy] = useState(false)
     const [error, setError] = useState("")
     const [history, setHistory] = useState([])
-    const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
-    const [autoCollapseDisabled, setAutoCollapseDisabled] = useState(() => readFlag(SIDEBAR_AUTO_COLLAPSE_DISABLED_KEY))
     const [exported, setExported] = useState(false)
     // lifted out of JobMatching
     const [jobMatch, setJobMatch] = useState({ url: "", scraped: "", jobId: null, comparison: null, linkedinUrl: "", liProfile: null, company: "" })
     const [jmBusy, setJmBusy] = useState("")
-    const autoCollapsedRef = useRef(false)
     // openHistoryAttempt setFile()s the old resume just for the pdf
     const restoringRef = useRef(false)
     const [notifSummary, refreshNotifs] = useNotifSummary(!!user)
@@ -149,49 +139,6 @@ function App() {
         refreshStatus()
         api.get("/analysis/history").then(res => setHistory(res.data)).catch(() => setHistory([]))
     }, [user])
-
-    // the browser scrolls a focused field into view
-    const focusedAtRef = useRef(false)
-    useEffect(() => {
-        let timer = null
-        function onFocusIn(e) {
-            const tag = (e.target.tagName || "").toLowerCase()
-            if (tag !== "input" && tag !== "textarea" && tag !== "select") return
-            focusedAtRef.current = true
-            clearTimeout(timer)
-            timer = setTimeout(() => { focusedAtRef.current = false }, 600)
-        }
-        window.addEventListener("focusin", onFocusIn)
-        return () => { window.removeEventListener("focusin", onFocusIn); clearTimeout(timer) }
-    }, [])
-
-    // collapse once per session at ~20%
-    useEffect(() => {
-        if (!result || autoCollapseDisabled) return undefined
-        function onScroll() {
-            if (focusedAtRef.current) return
-            if (autoCollapsedRef.current) return
-            const pageHeight = document.documentElement.scrollHeight
-            if (window.scrollY > pageHeight * 0.2) {
-                autoCollapsedRef.current = true
-                setSidebarCollapsed(true)
-            }
-        }
-        window.addEventListener("scroll", onScroll, { passive: true })
-        return () => window.removeEventListener("scroll", onScroll)
-    }, [result, autoCollapseDisabled])
-
-    function toggleSidebar() {
-        setSidebarCollapsed(prev => {
-            const next = !prev
-            // expanding is the signal they want control
-            if (prev && !next && !autoCollapseDisabled) {
-                setAutoCollapseDisabled(true)
-                try { localStorage.setItem(SIDEBAR_AUTO_COLLAPSE_DISABLED_KEY, "true") } catch { /* only a preference */ }
-            }
-            return next
-        })
-    }
 
     useEffect(() => {
         if (restoringRef.current) return
@@ -303,11 +250,9 @@ function App() {
             const here = readPath(window.location.pathname)
             if (here.screen === "attempt" && here.id === null) navigate(attemptPath(completed.analysis_id, here.tab, here.sub), { replace: true })
             else if (landOn) navigate(attemptPath(completed.analysis_id, landOn.tab, landOn.sub))
-            setSidebarCollapsed(false)
             setExported(false)
             // only sync an override back
             if (jdOverride !== undefined) setJobDescription(jd)
-            autoCollapsedRef.current = false
             // restore docs already generated for this analysis so tabs don't wipe them
             try {
                 const docsRes = await api.get(`/generate/latest?analysis_id=${completed.analysis_id}`)
@@ -344,9 +289,7 @@ function App() {
             setDecisions({})
             setDocs({ cv: "", cover_letter: gen.data.cover_letter_text || "" })
             navigate(attemptPath(gen.data.analysis_id, "documents", "cover-letter"))
-            setSidebarCollapsed(false)
             setExported(false)
-            autoCollapsedRef.current = false
             const hist = await api.get("/analysis/history")
             setHistory(hist.data)
             return { analysisId: gen.data.analysis_id, result: newResult }
@@ -404,9 +347,7 @@ function App() {
                 const coverLetterOnly = res.data.attempt_type === "cover_letter_only"
                 navigate(attemptPath(res.data.id, coverLetterOnly ? "documents" : "review", coverLetterOnly ? "cover-letter" : ""))
             }
-            setSidebarCollapsed(false)
             setExported(false)
-            autoCollapsedRef.current = false
         } catch (err) {
             setError(getError(err))
             if (stay) navigate("/", { replace: true })
@@ -548,7 +489,7 @@ function App() {
         return <>
             <ToastHost />
             <AppHeader user={user} onLogout={logout} onDeleteAccount={() => setDeleting(true)} />
-            <main className="app-container"><MentorDashboard /></main>
+            <main id="content" tabIndex={-1} className="app-container"><MentorDashboard /></main>
             {deleteDialog}
         </>
     }
@@ -607,23 +548,15 @@ function App() {
             {inAttempt && <TopNav attemptId={attemptId} badges={{ mentor: notifSummary.unread_total }} />}
         </AppHeader>
         {deleteDialog}
-        <main className="app-container">
+        <main id="content" tabIndex={-1} className="app-container">
             {error && <p className="warning-strip" role="alert">{error}</p>}
             {progress && inAttempt && <AnalysisProgress progress={progress} />}
 
             {route.screen === "history" && <AttemptHistory history={history} onOpenAttempt={id => openHistoryAttempt(id)} unreadById={notifSummary.by_analysis_id} />}
 
             {inAttempt && <>
-                <div className="attempt-bar">
-                    <span className="attempt-bar-name">{file?.name || "Resume analysed"}</span>
-                    <Link to="/" className="btn-ghost btn-small">Change resume, job or provider</Link>
-                </div>
-                <div className={`workspace ${sidebarCollapsed ? "sidebar-is-collapsed" : ""}`}>
-                    <ResultsSidebar result={result} history={history} collapsed={sidebarCollapsed} onToggleCollapse={toggleSidebar} />
-                    <div className="workspace-main">
-                        <div className="fade-in" key={`${route.tab}/${route.sub}`}>{renderTab()}</div>
-                    </div>
-                </div>
+                <AttemptBar result={result} history={history} file={file} attemptId={attemptId} />
+                <div className="workspace-main" key={route.tab + route.sub}>{renderTab()}</div>
             </>}
 
             {route.screen === "attempt" && !result && <p className="muted opening-attempt" role="status">Opening the attempt…</p>}
