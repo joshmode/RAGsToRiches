@@ -232,3 +232,31 @@ blockquote {border-left:3px solid var(--c-primary);padding-left:16px;margin:1rem
     .report-desk>section+section,.report-desk>div+div{border:none;padding:24px 0}
     .compare-table{font-size:.875rem}
 }
+.doc-desk {display:grid;grid-template-columns:minmax(0,31fr) minmax(0,69fr);gap:4%}
+.doc-desk aside {border-right:1px solid var(--c-border);padding-right:10%}
+.doc-desk aside .paper-title {margin:20px 0 38px}
+.doc-desk aside p {margin:12px 0}
+.doc-desk aside>button {display:flex;margin:20px 0}
+.doc-desk nav {display:grid;gap:4px;border-bottom:1px solid var(--c-border);padding-bottom:18px;margin-bottom:24px}
+.doc-desk nav a {padding:14px 16px;font:1.25rem var(--paper-type);text-decoration:none;color:inherit;border-left:4px solid transparent}
+.doc-desk nav a[aria-current] {background:var(--c-primary-soft);border-color:var(--c-primary);font-weight:700}
+.doc-controls {margin-bottom:12px}
+.doc-controls .proof-actions button {border-radius:0;color:inherit;border-bottom:3px solid transparent}
+.doc-controls .proof-actions button[aria-pressed=true] {border-color:var(--c-primary)}
+.doc-controls .proof-actions {margin-right:auto}
+.export-menu {position:relative}
+.export-menu>div {position:absolute;top:100%;right:0;display:grid;padding:8px;background:var(--c-surface);border:1px solid var(--c-border);z-index:5}
+.doc-desk .doc-preview,.doc-desk .doc-editor,.empty-paper {width:100%;background:var(--c-surface);border:1px solid var(--c-border);border-radius:0;min-height:60dvh;max-height:none;padding:clamp(20px,4vw,60px);font:1.125rem/1.55 var(--paper-type)}
+.doc-desk .doc-editor {border-color:var(--edge);padding:24px;height:65dvh;resize:vertical}
+.doc-desk .doc-preview h1 {font:3rem/1.1 var(--paper-type)}
+.doc-desk small {display:block;color:var(--c-text-muted);margin:12px 0}
+.versions {border-top:1px solid var(--c-border);margin-top:24px}
+@media(max-width:900px){
+    .doc-desk{display:block}
+    .doc-desk aside{padding:0;border:none}
+    .doc-desk nav{display:flex;flex-wrap:wrap;margin-bottom:10px}
+    .doc-desk nav a{padding:8px;font-size:1.1rem}
+    .doc-desk aside .paper-title{margin:0 0 24px}
+    .doc-desk aside>button{display:inline-flex;margin:0 8px 10px 0}
+    .doc-desk aside p{display:inline-block;margin-right:8px}
+}

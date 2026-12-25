@@ -1,3 +1,4 @@
+import { useDocumentDraft } from "./hooks/useDocumentDraft"
 import { DraftComments } from "./components/AnnotationThread"
 import { useReviewSession } from "./hooks/useReviewSession"
 import { useEffect, useRef, useState } from "react"
@@ -88,7 +89,20 @@ function App() {
     const [analysisId, setAnalysisId] = useState(null)
     const session = useReviewSession()
     const { decisions } = session
-    const [docs, setDocs] = useState({ cv: "", cover_letter: "" })
+    const drafts=useDocumentDraft(user?.id,analysisId,location.pathname)
+    const {docs,setDocs}=drafts
+    const [loadingDocs,setLoadingDocs]=useState(false)
+    const [docsError,setDocsError]=useState(false)
+    async function loadDocuments(id) {
+        setLoadingDocs(true)
+        setDocsError(false)
+        try {
+            const {data}=await api.get("/generate/latest?analysis_id="+id)
+            setDocs({cv:data.cv?.content || "",cover_letter:data.cover_letter?.content || ""})
+            return data
+        } catch { setDocsError(true) }
+        finally { setLoadingDocs(false) }
+    }
     const [busy, setBusy] = useState(false)
     // the stages the engine has reported, while an analysis runs
     const [progress, setProgress] = useState(null)
@@ -152,6 +166,11 @@ function App() {
     }
 
     function canLeave() {
+        if (drafts.generating || loadingDocs || drafts.dirty()) {
+            drafts.flush()
+            toast("Finish saving your document before leaving this review.", "error")
+            return false
+        }
         return !session.blocked || window.confirm("Some decisions are still pending. Leave and discard unsaved changes?")
     }
     // A scraped job, comparison, LinkedIn preview, and its status are all for the
@@ -219,6 +238,7 @@ function App() {
         const target = fileOverride || file
         if (!target || !canLeave()) return null
         const token = session.begin()
+        setDocs({cv:"",cover_letter:""})
         const jd = jdOverride !== undefined ? jdOverride : jobDescription
         const chosen = providerOverride || provider
         setBusy(true)
@@ -260,16 +280,10 @@ function App() {
             // only sync an override back
             if (jdOverride !== undefined) setJobDescription(jd)
             // restore docs already generated for this analysis so tabs don't wipe them
-            try {
-                const docsRes = await api.get(`/generate/latest?analysis_id=${completed.analysis_id}`)
-                setDocs({
-                    cv: docsRes.data.cv?.content || "",
-                    cover_letter: docsRes.data.cover_letter?.content || "",
-                })
-            } catch { setDocs({ cv: "", cover_letter: "" }) }
+            const existing=await loadDocuments(completed.analysis_id)
             const ready = await hydrated
             api.get("/analysis/history").then(res=>setHistory(res.data)).catch(()=>{})
-            return { analysisId: completed.analysis_id, result: newResult, ready }
+            return { analysisId: completed.analysis_id, result: newResult, ready:existing && ready, hasCV:!!existing?.cv?.content }
         } catch (err) { setError(getError(err)); return null } finally { setBusy(false); setProgress(null) }
     }
 
@@ -293,6 +307,7 @@ function App() {
             setResult(newResult)
             setAnalysisId(gen.data.analysis_id)
             session.hydrate(newResult,gen.data.analysis_id,session.begin())
+            setDocsError(false)
             setDocs({ cv: "", cover_letter: gen.data.cover_letter_text || "" })
             navigate(attemptPath(gen.data.analysis_id, "documents", "cover-letter"))
             const hist = await api.get("/analysis/history")
@@ -350,10 +365,7 @@ function App() {
             setDocs({ cv: "", cover_letter: "" })
             setJobDescription(newResult.job_description || "")
             await session.hydrate(newResult, id, session.begin())
-            try {
-                const docsRes = await api.get(`/generate/latest?analysis_id=${id}`)
-                setDocs({ cv: docsRes.data.cv?.content || "", cover_letter: docsRes.data.cover_letter?.content || "" })
-            } catch { setDocs({ cv: "", cover_letter: "" }) }
+            await loadDocuments(id)
             if (!stay) {
                 const coverLetterOnly = res.data.attempt_type === "cover_letter_only"
                 navigate(attemptPath(res.data.id, coverLetterOnly ? "documents" : "review", coverLetterOnly ? "cover-letter" : ""))
@@ -368,19 +380,22 @@ function App() {
     async function refreshJobDescription(jdText, { company: companyOverride } = {}) {
         const id = analysisId || result?.analysis_id
         if (!id) return { ok: false, error: "No active attempt to update." }
+        if (docs.cover_letter && !window.confirm("Replace the current cover letter and update job coverage?")) return {ok:false,error:"No changes made."}
+        drafts.setGenerating(true)
         try {
+            if (!await drafts.flush()) return {ok:false,error:"Save the current document first."}
             const payload = { job_description: jdText, provider, local_endpoint: localEndpoint }
             const companyToSend = companyOverride ?? jobMatch.company
             if (companyToSend) payload.company = companyToSend
             const res = await api.post(`/analysis/${id}/refresh-jd`, payload)
             const updated = { ...result, ...res.data.results }
             setResult(updated)
-            setDocs(prev => ({ ...prev, cover_letter: res.data.cover_letter_text || "" }))
+            drafts.replace("cover_letter",res.data.cover_letter_text || "")
             setJobDescription(jdText)
             return { ok: true }
         } catch (err) {
             return { ok: false, error: getError(err) }
-        }
+        } finally { drafts.setGenerating(false) }
     }
 
     // the scraped jd goes active but nothing about the attempt is rerun
@@ -395,6 +410,7 @@ function App() {
                 toast(error, "error")
             }
         } finally {
+            drafts.setGenerating(false)
             setJmBusy("")
         }
     }
@@ -414,6 +430,8 @@ function App() {
                 toast("Review the new attempt before generating the CV.", "error")
                 return
             }
+            if (landed.hasCV && !window.confirm("Replace the CV already saved for this job?")) { navigate(attemptPath(landed.analysisId,"documents","cv"));return }
+            drafts.setGenerating(true)
             if (!await session.bulk()) { navigate(attemptPath(landed.analysisId)); return }
             const acceptAll = session.snapshot().decisions
             const res = await api.post("/generate/cv", {
@@ -425,7 +443,7 @@ function App() {
                 rewrite_decisions: acceptAll,
                 acc_map: {},
             })
-            setDocs({ cv: res.data.cv_text, cover_letter: "" })
+            drafts.replace("cv",res.data.cv_text)
             toast(flagged
                 ? `Tailored CV generated. ${flagged} flagged suggestion${flagged === 1 ? " was" : "s were"} left out, review ${flagged === 1 ? "it" : "them"} under Review`
                 : "New attempt analysed and Tailored CV generated from Job Fit")
@@ -433,6 +451,7 @@ function App() {
         } catch (err) {
             toast(getError(err), "error")
         } finally {
+            drafts.setGenerating(false)
             setJmBusy("")
         }
     }
@@ -529,18 +548,20 @@ function App() {
                 onReanalyse: jd => analyse(jd),
                 onGenerateCV: jd => generateCVFromJobMatch(jd),
                 onGenerateCoverLetter: jd => generateCoverLetterFromJobMatch(jd),
-                blocked: session.blocked || !file, analysing: busy, busyAction: jmBusy,
+                blocked: session.blocked || !file || docsError || drafts.generating || loadingDocs, analysing: busy, busyAction: jmBusy,
             }} />
         }
         if (route.tab === "documents") {
-            return <>
-                <SubNav attemptId={attemptId} tab="documents" current={route.sub} />
-                {route.sub === "cover-letter"
-                    ? <DocumentGenerator blocked={session.blocked || busy} type="cover-letter" result={result} provider={provider} localEndpoint={localEndpoint} decisions={decisions} analysisId={analysisId} text={docs.cover_letter} setText={t => setDocs({ ...docs, cover_letter: t })} fullName={fullName} company={jobMatch.company} onChangeJobDescription={refreshJobDescription} />
-                    : isCoverLetterOnlyAttempt
-                        ? <><h2 className="view-title">Generate Tailored CV</h2>{gate(FileEdit, "A Tailored CV is built from rewrite suggestions, which need a full resume analysis first.", { tab: "documents", sub: "cv" })}</>
-                        : <DocumentGenerator blocked={session.blocked || busy} type="cv" result={result} provider={provider} localEndpoint={localEndpoint} decisions={decisions} analysisId={analysisId} text={docs.cv} setText={t => setDocs({ ...docs, cv: t })} fullName={fullName} />}
+            if (loadingDocs || busy || restoringRef.current) return <p role="status">Opening saved documents…</p>
+            if (docsError) return <p role="alert">Couldn’t load your saved documents. <button className="btn-ghost" onClick={()=>loadDocuments(analysisId)}>Retry</button></p>
+            if (isCoverLetterOnlyAttempt && route.sub!=="cover-letter") return <>
+                <SubNav attemptId={attemptId} tab="documents" current={route.sub}/>
+                {gate(FileEdit,"A tailored CV needs a full résumé analysis.",{tab:"documents",sub:"cv"})}
             </>
+            return <DocumentGenerator blocked={session.blocked || busy} type={route.sub} result={result} provider={provider}
+                localEndpoint={localEndpoint} decisions={decisions} analysisId={analysisId} drafts={drafts} session={session}
+                fullName={fullName} company={jobMatch.company || result.company}
+                onChangeJobDescription={route.sub==="cover-letter" ? refreshJobDescription : undefined}/>
         }
         if (route.tab === "progress") {
             return <>
@@ -563,6 +584,15 @@ function App() {
         </AppHeader>
         {deleteDialog}
         <main id="content" tabIndex={-1} className="app-container">
+            {["cv","cover_letter"].map(type=>{
+                const status=drafts.status(type)
+                if (status!=="error" && status!=="empty") return null
+                return <div className="save-report" role="alert" key={type}>
+                    {type==="cv"?"CV":"Cover letter"} · {status==="empty"?"An empty draft cannot be saved. Add text to continue.":"Save failed. Your draft is still here."}
+                    {status==="error" && <button className="btn-ghost" onClick={()=>drafts.retry(type)}>Retry save</button>}
+                    <Link to={attemptPath(analysisId,"documents",type==="cv"?"cv":"cover-letter")}>Open draft</Link>
+                </div>
+            })}
             {error && <p className="warning-strip" role="alert">{error}</p>}
             {inAttempt && (session.feedbackError || ["unsaved","load-error"].includes(session.status)) && <div className="save-report" role="status">
                 {session.status==="load-error" ? "Couldn’t load prior decisions. Changes are paused." : session.status==="unsaved" ? "Unsaved decisions" : ""}

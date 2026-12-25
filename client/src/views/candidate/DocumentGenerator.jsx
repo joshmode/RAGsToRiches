@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from "react"
+import { useState } from "react"
+import { Link } from "react-router-dom"
+import { attemptPath } from "../../lib/routes"
 import ReactMarkdown from "react-markdown"
 import { CheckCircle2, FileEdit, FileOutput, FileText, Loader2, XCircle } from "lucide-react"
 import api from "../../api/client"
@@ -9,62 +11,42 @@ import { toast } from "../../components/Toast"
 import { RevisionTimeline } from "../../components/RevisionTimeline"
 
 function SavedIndicator({ state }) {
+    if (state === "empty") return <span>Empty draft · unsaved</span>
     if (state === "idle") return null
     if (state === "error") return <span className="saved-indicator error"><XCircle size={12} /> Save failed</span>
     return <span className={`saved-indicator ${state}`}>{state === "saving" ? <><Loader2 size={12} className="spin-icon" /> Saving…</> : <><CheckCircle2 size={12} /> Saved</>}</span>
 }
 
-export function DocumentGenerator({ blocked, type, result, provider, localEndpoint, decisions, analysisId, text, setText, onExport, fullName, company, onChangeJobDescription }) {
+export function DocumentGenerator({ blocked, type, result, provider, localEndpoint, decisions, analysisId, drafts, session, fullName, company, onChangeJobDescription }) {
     const [busy, setBusy] = useState(false)
     const [exportBusy, setExportBusy] = useState(false)
     const [error, setError] = useState("")
     const [mobileTab, setMobileTab] = useState("edit")
-    const [saveState, setSaveState] = useState("idle")
     // bumped whenever a new version is recorded, so the revision history re-reads itself
-    const [historyKey, setHistoryKey] = useState(0)
+    const historyKey=drafts.revision
     // never reruns the analysis, only the keyword gap and the letter
     const [jdEditorOpen, setJdEditorOpen] = useState(false)
     const [jdDraft, setJdDraft] = useState("")
     const [jdBusy, setJdBusy] = useState(false)
     const title = type === "cv" ? "Tailored CV" : "Cover Letter"
     const documentType = type === "cv" ? "cv" : "cover_letter"
-    const firstRun = useRef(true)
-    const scopeRef = useRef("")
+    const text=drafts.docs[documentType]
+    const saveState=drafts.status(documentType)
+    const editing=!!text || saveState==="empty"
+    const accepted=session.rows.filter(r=>decisions[r.id]===true && !session.overridden.has(r.id)).length
     const analysisRef = analysisId || result.analysis_id
-    const scope = analysisRef ? `${analysisRef}:${documentType}` : ""
     // FULL_NAME_RESUME for the cv, FULL_NAME_COMPANY_NAME for the letter
     const baseFilename = type === "cv"
         ? `${fileSafe(fullName)}_RESUME`
         : `${fileSafe(fullName)}_${company ? fileSafe(company) : "COVER_LETTER"}`
 
-    useEffect(() => {
-        if (firstRun.current) { firstRun.current = false; return undefined }
-        // Opening another attempt loads new text under a new id. That hydration is
-        // not an edit, so do not autosave the old text onto the new analysis.
-        if (scopeRef.current !== scope) {
-            scopeRef.current = scope
-            setSaveState("idle")
-            return undefined
-        }
-        const id = analysisRef
-        if (!text || !id) return undefined
-        setSaveState("saving")
-        const t = setTimeout(async () => {
-            try {
-                await api.post("/generate/save", { analysis_id: id, document_type: documentType, content: text, company })
-                setSaveState("saved")
-                setHistoryKey(k => k + 1)
-            } catch {
-                setSaveState("error")
-            }
-        }, 1500)
-        return () => clearTimeout(t)
-    }, [text, scope, analysisRef, documentType, company])
-
     async function generate() {
+        if (editing && !window.confirm("Replace this draft with a newly generated version?")) return
+        drafts.setGenerating(true)
         setBusy(true)
         setError("")
         try {
+            if (!await drafts.flush()) {setError("Save the current draft before generating another.");return}
             const endpoint = type === "cv" ? "/generate/cv" : "/generate/cover-letter"
             const payload = {
                 resume_json: result.parsed_resume,
@@ -81,12 +63,13 @@ export function DocumentGenerator({ blocked, type, result, provider, localEndpoi
                 payload.company = company
             }
             const res = await api.post(endpoint, payload)
-            setText(type === "cv" ? res.data.cv_text : res.data.cover_letter_text)
-            setHistoryKey(k => k + 1)
+            drafts.replace(documentType,type === "cv" ? res.data.cv_text : res.data.cover_letter_text)
+            setMobileTab("preview")
         } catch (err) {
             setError(getError(err))
         } finally {
             setBusy(false)
+            drafts.setGenerating(false)
         }
     }
 
@@ -110,7 +93,6 @@ export function DocumentGenerator({ blocked, type, result, provider, localEndpoi
             link.download = `${baseFilename}.${kind}`
             link.click()
             URL.revokeObjectURL(href)
-            onExport?.()
             toast(`${kind.toUpperCase()} downloaded`)
         } catch (err) {
             setError(`Export failed: ${await getBlobError(err)}`)
@@ -119,59 +101,54 @@ export function DocumentGenerator({ blocked, type, result, provider, localEndpoi
         }
     }
 
-    return <section>
-        <h2 className="view-title">Generate {title}</h2>
-        <p className="muted">{type === "cv" ? "The generated CV applies accepted rewrites and keeps dismissed original text. Your last generated version is saved automatically." : "Generate a professional cover letter tailored to the job description. Your last generated version is saved automatically."}</p>
-        <div className="doc-generate-row">
-            <button className="btn-primary generate-btn" disabled={blocked || busy} onClick={generate}>{busy ? <><span className="spinner" />Generating — usually under a minute...</> : text ? `Regenerate ${title}` : `Generate ${title}`}</button>
-            {onChangeJobDescription && <button className="btn-secondary generate-btn" disabled={blocked || busy} onClick={() => { setJdDraft(result.job_description || ""); setJdEditorOpen(o => !o) }}>
-                <FileEdit size={14} /> Change Job Description
-            </button>}
-        </div>
-        {jdEditorOpen && <div className="card jd-editor-card">
-            <span className="section-label">Job Description</span>
-            <p className="muted">Editing this reuses your existing resume analysis - only the Cover Letter and Keyword Gap are regenerated.</p>
-            <textarea className="input-field" aria-label="Job description" value={jdDraft} onChange={e => setJdDraft(e.target.value)} placeholder="Paste the job description here" />
-            <div className="composer-actions">
-                <button className="btn-primary" disabled={blocked || jdBusy} onClick={saveJobDescription}>{jdBusy ? <><span className="spinner" /> Regenerating…</> : "Save & Regenerate"}</button>
-                <button className="btn-ghost" disabled={blocked || jdBusy} onClick={() => setJdEditorOpen(false)}>Cancel</button>
-            </div>
-        </div>}
-        {error && <p className="error-msg">{error}</p>}
-        {text && <>
-            <div className="split-editor-head">
-                <div className="mobile-editor-toggle">
-                    <button className={mobileTab === "edit" ? "active" : ""} onClick={() => setMobileTab("edit")}>Edit</button>
-                    <button className={mobileTab === "preview" ? "active" : ""} onClick={() => setMobileTab("preview")}>Preview</button>
+    const locked=blocked || drafts.generating || busy || jdBusy
+    return <section className="doc-desk">
+        <aside>
+            <h1 className="paper-title">Your <span className="ink-line">documents.</span></h1>
+            <nav aria-label="Documents">
+                {[["cv","Tailored CV"],["cover-letter","Cover letter"]].map(([id,label])=>
+                    <Link key={id} aria-current={type===id ? "page" : undefined} to={attemptPath(analysisRef,"documents",id)}>{label}</Link>)}
+            </nav>
+            {type==="cv" && <>
+                <p>{accepted} rewrites accepted</p>
+                <Link className="btn-ghost" to={attemptPath(analysisRef)}>Review decisions ↗</Link>
+                {editing && <p className="muted">Regenerate to apply changes made after this draft was created.</p>}
+            </>}
+            {blocked && <p role="status">Waiting for the analysis and saved decisions.</p>}
+            <button className={editing?"btn-secondary":"btn-primary"} disabled={locked || saveState==="empty"} onClick={generate}>
+                {busy ? "Generating…" : (editing ? "Regenerate " : "Generate ")+title}
+            </button>
+            {onChangeJobDescription && <button className="btn-ghost" disabled={locked} onClick={()=>{setJdDraft(result.job_description || "");setJdEditorOpen(v=>!v)}}>Change job description</button>}
+            {error && <p className="error-msg" role="alert">{error}</p>}
+        </aside>
+        <div>
+            {jdEditorOpen && <section className="card">
+                <h2>Change job description</h2><p>Regenerates this letter and updates keyword coverage.</p>
+                <textarea className="input-field" aria-label="Job description" value={jdDraft} onChange={e=>setJdDraft(e.target.value)}/>
+                <button className="btn-primary" disabled={locked} onClick={saveJobDescription}>Save &amp; regenerate</button>
+                <button className="btn-ghost" disabled={jdBusy} onClick={()=>setJdEditorOpen(false)}>Cancel</button>
+            </section>}
+            {!editing ? <div className="empty-paper"><h2>{title}</h2><p>{type==="cv" ? "Generate a draft from your résumé, accepted edits and original wording." : "Generate a letter using your résumé and the available job details."}</p></div> : <>
+                <div className="proof-row doc-controls">
+                    <div className="proof-actions">{["edit","preview"].map(mode=><button key={mode} className="btn-ghost" aria-pressed={mode===mobileTab} onClick={()=>setMobileTab(mode)}>{mode==="edit"?"Edit":"Preview"}</button>)}</div>
+                    <span role="status"><SavedIndicator state={saveState}/></span>
+                    {text.trim() && <details className="export-menu">
+                        <summary className="btn-primary">Export ↓</summary>
+                        <div>
+                            <button className="btn-ghost" disabled={exportBusy} onClick={()=>downloadExport("pdf")}><FileOutput size={16}/>PDF</button>
+                            <button className="btn-ghost" disabled={exportBusy} onClick={()=>downloadExport("docx")}><FileEdit size={16}/>DOCX</button>
+                            <button className="btn-ghost" disabled={exportBusy} onClick={()=>{downloadText(text,baseFilename+".md");toast("Markdown downloaded")}}><FileText size={16}/>Markdown</button>
+                        </div>
+                    </details>}
                 </div>
-                <SavedIndicator state={saveState} />
-            </div>
-            <div className="split-editor">
-                <div className={`split-editor-pane ${mobileTab === "edit" ? "" : "mobile-hidden"}`}>
-                    <h3 className="doc-subhead">Edit Your {title}</h3>
-                    <textarea className="input-field doc-editor" value={text} onChange={e => setText(e.target.value)} />
-                </div>
-                <div className={`split-editor-pane ${mobileTab === "preview" ? "" : "mobile-hidden"}`}>
-                    <h3 className="doc-subhead">Preview</h3>
-                    <article className="card markdown-preview doc-preview">
-                        <ReactMarkdown>{text}</ReactMarkdown>
-                    </article>
-                </div>
-            </div>
-            <div className="export-row">
-                <button className="btn-dark" disabled={exportBusy} onClick={() => { downloadText(text, `${baseFilename}.md`); onExport?.(); toast("Markdown downloaded") }}><FileText size={15} /> Markdown</button>
-                <button className="btn-dark" disabled={exportBusy} onClick={() => downloadExport("docx")}><FileEdit size={15} /> DOCX</button>
-                <button className="btn-dark" disabled={exportBusy} onClick={() => downloadExport("pdf")}><FileOutput size={15} /> PDF</button>
-            </div>
-            {/* every version of this document, who authored it, and what was decided about it -
-                the same audit trail the mentor sees, from the same endpoint */}
-            {analysisRef && <details className="card">
-                <summary>Revision History</summary>
-                <RevisionTimeline
-                    analysisId={analysisRef} documentType={documentType}
-                    viewerRole="candidate" refreshKey={historyKey}
-                />
+                {mobileTab==="edit" ? <textarea className="input-field doc-editor" aria-label={"Edit "+title} disabled={drafts.generating} value={text}
+                    onChange={e=>drafts.edit(documentType,e.target.value,company)}/> :
+                    <article className="markdown-preview doc-preview"><ReactMarkdown>{text}</ReactMarkdown></article>}
+                <small>Export uses the current text. Page breaks and formatting may vary.</small>
+            </>}
+            {analysisRef && <details className="versions"><summary>Version history</summary>
+                <RevisionTimeline analysisId={analysisRef} documentType={documentType} viewerRole="candidate" refreshKey={historyKey}/>
             </details>}
-        </>}
+        </div>
     </section>
 }
