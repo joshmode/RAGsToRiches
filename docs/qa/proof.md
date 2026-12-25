@@ -4,7 +4,7 @@ Base [4029914](https://github.com/joshmode/RAGsToRiches/commit/4029914b84169d391
 
 ## Evidence
 
-The cloud workspace passed 49 Node tests covering navigation, review reconciliation, keyboard guards, ordered saves and retry, PDF matching, mentor precedence, comparisons, feedback grouping and request ordering. For lint, production build, server tests and Python claim checks use the latest check suite on [PR 3](https://github.com/joshmode/RAGsToRiches/pull/3/checks). The workspace could not fetch npm packages or launch Chromium locally.
+The cloud workspace passed 50 Node tests covering navigation, review reconciliation, keyboard guards, ordered saves and retry, PDF matching, mentor precedence, comparisons, feedback grouping and request ordering. For lint, production build, server tests and Python claim checks use the latest check suite on [PR 3](https://github.com/joshmode/RAGsToRiches/pull/3/checks). GitHub Actions also passed the initial Chrome test on commit 006ff67, exercising keyboard claim review, cancel focus, keeping the original and document width on all five tabs at seven widths. The extended browser test adds landing, setup, two mentor candidates, discard cancellation and a single-edit document switch. Its API responses are synthetic. The workspace could not fetch npm packages or launch Chromium locally.
 
 The six Proof references and pages 9–10 informed the layouts. Actual section headings, comments, scores, counts and available source text replace the illustrated examples. A unique PDF match enables highlighting. Missing or ambiguous sources fall back to text. System serif fonts keep the design local. The reference images are design targets. No pixel comparison or participant study has been completed.
 

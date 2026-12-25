@@ -1,3 +1,4 @@
+import { MentorSource } from "./MentorSource"
 import { latestRequest } from "../../lib/feedback"
 import { Suspense, lazy, useEffect, useMemo, useState } from "react"
 import { Building2, Check, CheckCircle2, RotateCw, XCircle } from "lucide-react"
@@ -152,6 +153,12 @@ export function CoverLetterWorkspace({ draft, candidate, attempts, sent, onSent,
     }
 
     return <div className="cl-workspace-grid">
+        <div className="cl-workspace-right">
+            {open && <MentorSource key={open.id} title={candidate.name+" · Original résumé"}>{resumePdf
+                ? <div className="pdf-shell"><Suspense fallback={<p className="muted pdf-viewer-note">Loading the preview…</p>}><PdfViewer file={resumePdf} title="Candidate's original resume" /></Suspense></div>
+                : <div className="card muted">Source preview is available for PDF uploads only.</div>}</MentorSource>}
+            {!open && <div className="card muted">Open a cover letter attempt to see the original resume.</div>}
+        </div>
         <div className="cl-workspace-left">
             <details className="card mentor-history-card" open={historyOpen} onToggle={e => setHistoryOpen(e.currentTarget.open)}>
                 <summary>Cover Letter History</summary>
@@ -212,12 +219,6 @@ export function CoverLetterWorkspace({ draft, candidate, attempts, sent, onSent,
                     refreshKey={refreshKey} onReuse={reuseSuggestion}
                 />
             </details>}
-        </div>
-        <div className="cl-workspace-right">
-            {open && (resumePdf
-                ? <div className="pdf-shell"><Suspense fallback={<p className="muted pdf-viewer-note">Loading the preview…</p>}><PdfViewer file={resumePdf} title="Candidate's original resume" /></Suspense></div>
-                : <div className="card muted">Source preview is available for PDF uploads only.</div>)}
-            {!open && <div className="card muted">Open a cover letter attempt to see the original resume.</div>}
         </div>
     </div>
 }

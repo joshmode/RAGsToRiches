@@ -283,3 +283,11 @@ blockquote {border-left:3px solid var(--c-primary);padding-left:16px;margin:1rem
     .mentor-workspace :is(.card,.table-wrap) {overflow-x:auto}
     .floating-composer {left:1rem;right:1rem;bottom:1rem}
 }
+.mentor-workspace .two-col>.mentor-source,.mentor-workspace .cl-workspace-right {order:2;min-width:0}
+.mentor-workspace .two-col>.mentor-source+div,.mentor-workspace .cl-workspace-left {order:1}
+.history-type-toggle button.active,.mentor-preview-toggle button.active {color:var(--on-blue)}
+@media(max-width:1099px){
+    .mentor-workspace .two-col,.mentor-workspace .cl-workspace-grid {display:block}
+    .mentor-workspace .mentor-source,.mentor-workspace .cl-workspace-right {position:static;margin-block:1rem}
+    .proof-dialog .mentor-pdf-sticky {position:static}
+}
