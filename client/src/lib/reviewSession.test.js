@@ -17,3 +17,9 @@ test("only unresolved, unflagged and unsuperseded items qualify",()=>{
     assert.equal(overriddenKeys([b],[feedback],7).size,0)
     assert.equal(overriddenKeys([b],[{...feedback,status:"open"}],8).size,0)
 })
+test("changed provisional evidence never deletes a decision saved for the final wording",async()=>{
+    const {hydrateChoices}=await import("./reviewSession.js")
+    const saved={b:false,c:true}
+    const merged=hydrateChoices(saved,[b],[{...b,rewritten:"Updated"}],{b:true})
+    assert.deepEqual(merged,{decisions:saved,ops:[],reopened:["b"]})
+})

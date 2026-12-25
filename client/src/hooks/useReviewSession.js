@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 import api from "../api/client"
 import { createDecisionQueue } from "../lib/decisionQueue"
-import { eligible, overriddenKeys, pinKey, reconcile, reviewRows } from "../lib/reviewSession"
+import { eligible, overriddenKeys, pinKey, hydrateChoices, reviewRows } from "../lib/reviewSession"
 
 const blank = () => ({rows:[],decisions:{},activeKey:null,status:"idle",feedback:[],reopened:[],previous:null})
 function write(id,op) {
@@ -50,15 +50,10 @@ export function useReviewSession() {
             await feedback
             if (run.current!==current) return
             const {rows,decisions:local}=live.current
-            const checked=reconcile([...current.snapshots.values()],rows,local)
-            const decisions={...data,...checked.decisions}
-            const ops=Object.entries(checked.decisions).map(([key,value])=>({key,value}))
-            for (const key of checked.reopened) {
-                if (Object.hasOwn(decisions,key)) ops.push({key,value:null})
-                delete decisions[key]
-            }
-            patch({decisions,reopened:checked.reopened,status:"saved",loading:false,
-                previous:ops.length && !checked.reopened.length ? live.current.previous : null})
+            const {decisions,ops,reopened}=hydrateChoices(data,[...current.snapshots.values()],rows,local)
+            const last=live.current.previous
+            const previous=ops.length && !reopened.length && last ? {key:last.key,value:data[last.key]??null} : null
+            patch({decisions,reopened,status:"saved",loading:false,previous})
             for (const op of ops) current.queue.enqueue(op)
             await current.queue.bind(id)
             if (run.current===current) return live.current
@@ -75,7 +70,7 @@ export function useReviewSession() {
             else decisions[op.key]=op.value
             if (!current.id) current.snapshots.set(op.key,now.rows.find(row=>row.id===op.key))
         }
-        patch({decisions,previous,dirty:true,reopened:now.reopened.filter(k=>decisions[k]===undefined)})
+        patch({decisions,previous,dirty:true,reopened:now.reopened.filter(k=>k!==op.key)})
         if (current.id) return current.queue.enqueue(op)
         patch({status:Object.keys(decisions).length ? "waiting" : "idle"})
     }
@@ -88,7 +83,9 @@ export function useReviewSession() {
         const now=live.current
         if (!run.current?.id || now.feedbackError) return
         const decisions={...now.decisions}
-        for (const key of eligible(now.rows,decisions,overriddenKeys(now.rows,now.feedback,run.current.id))) decisions[key]=true
+        for (const key of eligible(now.rows,decisions,overriddenKeys(now.rows,now.feedback,run.current.id))) {
+            if (!now.reopened.includes(key)) decisions[key]=true
+        }
         return update({decisions},{decisions:now.decisions})
     }
     const blocked=["loading","waiting","load-error","saving","unsaved"].includes(state.status)
@@ -98,7 +95,7 @@ export function useReviewSession() {
         window.addEventListener("beforeunload",warn)
         return ()=>window.removeEventListener("beforeunload",warn)
     },[blocked])
-    return {...state,blocked,begin,stage,hydrate,refreshFeedback,decide,bulk,
+    return {...state,blocked,needsReview:state.reopened.some(key=>state.rows.some(row=>row.id===key) && !overriddenKeys(state.rows,state.feedback,run.current?.id).has(key)),begin,stage,hydrate,refreshFeedback,decide,bulk,
         overridden:overriddenKeys(state.rows,state.feedback,run.current?.id),
         select:activeKey=>patch({activeKey}),
         undo:()=>{const op=live.current.previous; if(op){update(op);if(op.key)patch({activeKey:op.key})}},

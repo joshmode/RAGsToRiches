@@ -114,6 +114,7 @@ function App() {
     const [jobMatch, setJobMatch] = useState({ url: "", scraped: "", jobId: null, comparison: null, linkedinUrl: "", liProfile: null, company: "" })
     const [jmBusy, setJmBusy] = useState("")
     // openHistoryAttempt setFile()s the old resume just for the pdf
+    const [restoring,setRestoring]=useState(false)
     const restoringRef = useRef(false)
     const [notifSummary, refreshNotifs] = useNotifSummary(!!user)
     const attemptId = analysisId || result?.analysis_id || null
@@ -184,7 +185,7 @@ function App() {
 
     function canLeave() {
         if (mentorGuard.current && !mentorGuard.current()) return false
-        if (busy || quickBusy || drafts.generating || loadingDocs || drafts.dirty()) {
+        if (restoringRef.current || busy || quickBusy || drafts.generating || loadingDocs || drafts.dirty()) {
             drafts.flush()
             toast("Finish saving your document before leaving this review.", "error")
             return false
@@ -346,6 +347,7 @@ function App() {
             return
         }
         restoringRef.current = true
+        setRestoring(true)
         try {
             const res = await api.get(`/analysis/${id}`)
             const resultsData = res.data.results || {}
@@ -394,7 +396,7 @@ function App() {
         } catch (err) {
             setError(getError(err))
             if (stay) navigate("/", { replace: true })
-        } finally { restoringRef.current = false }
+        } finally { restoringRef.current = false;setRestoring(false) }
     }
 
     // jd-only, so nothing reruns
@@ -406,10 +408,10 @@ function App() {
         try {
             if (!await drafts.flush()) return {ok:false,error:"Save the current document first."}
             const payload = { job_description: jdText, provider, local_endpoint: localEndpoint }
-            const companyToSend = companyOverride ?? jobMatch.company
+            const companyToSend = companyOverride ?? (jdText===result.job_description ? result.company : "")
             if (companyToSend) payload.company = companyToSend
             const res = await api.post(`/analysis/${id}/refresh-jd`, payload)
-            const updated = { ...result, ...res.data.results }
+            const updated = { ...result, ...res.data.results, company:res.data.results?.company || companyToSend }
             setResult(updated)
             drafts.replace("cover_letter",res.data.cover_letter_text || "")
             setJobDescription(jdText)
@@ -423,7 +425,7 @@ function App() {
     async function generateCoverLetterFromJobMatch(jdText) {
         setJmBusy("cover-letter")
         try {
-            const { ok, error } = await refreshJobDescription(jdText)
+            const { ok, error } = await refreshJobDescription(jdText,{company:jobMatch.company})
             if (ok) {
                 toast("Cover letter generated from Job Fit")
                 navigate(attemptPath(attemptId, "documents", "cover-letter"))
@@ -445,7 +447,7 @@ function App() {
             // flagged rewrites claim what the original doesn't, so they stay out of a
             // cv nobody has reviewed yet
             const items = Object.values(landed.result.rewrites || {}).flat().filter(isActionable)
-            const flagged = items.filter(isFlagged).length
+            const flagged = items.filter(item=>isFlagged(item) && !landed.ready?.decisions[item.id]).length
             if (!landed.ready || landed.ready.status !== "saved" || landed.ready.feedbackError || landed.ready.reopened.length) {
                 navigate(attemptPath(landed.analysisId))
                 toast("Review the new attempt before generating the CV.", "error")
@@ -552,6 +554,7 @@ function App() {
     const gate = (icon, message, landOn) => <AnalysisRequiredGate icon={icon} busy={busy} message={message} onAnalyse={() => analyse(undefined, { landOn })} />
 
     function renderTab() {
+        if (quickBusy || restoring) return <p role="status">{quickBusy?"Preparing your cover letter…":"Opening attempt…"}</p>
         if (route.tab === "review") {
             return <>
                 {route.sub && <SubNav attemptId={attemptId} tab="review" current={route.sub} />}
@@ -569,19 +572,19 @@ function App() {
                 onReanalyse: jd => analyse(jd),
                 onGenerateCV: jd => generateCVFromJobMatch(jd),
                 onGenerateCoverLetter: jd => generateCoverLetterFromJobMatch(jd),
-                blocked: session.blocked || !file || docsError || drafts.generating || loadingDocs, analysing: busy, busyAction: jmBusy,
+                blocked: session.blocked || session.needsReview || !file || docsError || drafts.generating || loadingDocs, analysing: busy, busyAction: jmBusy,
             }} />
         }
         if (route.tab === "documents") {
-            if (loadingDocs || busy || restoringRef.current) return <p role="status">Opening saved documents…</p>
+            if (loadingDocs || busy) return <p role="status">Opening saved documents…</p>
             if (docsError) return <p role="alert">Couldn’t load your saved documents. <button className="btn-ghost" onClick={()=>loadDocuments(analysisId)}>Retry</button></p>
             if (isCoverLetterOnlyAttempt && route.sub!=="cover-letter") return <>
                 <SubNav attemptId={attemptId} tab="documents" current={route.sub}/>
                 {gate(FileEdit,"A tailored CV needs a full résumé analysis.",{tab:"documents",sub:"cv"})}
             </>
-            return <DocumentGenerator blocked={session.blocked || busy} type={route.sub} result={result} provider={provider}
+            return <DocumentGenerator blocked={session.blocked || session.needsReview || busy} type={route.sub} result={result} provider={provider}
                 localEndpoint={localEndpoint} decisions={decisions} analysisId={analysisId} drafts={drafts} session={session}
-                fullName={fullName} company={jobMatch.company || result.company}
+                fullName={fullName} company={result.company}
                 onChangeJobDescription={route.sub==="cover-letter" ? refreshJobDescription : undefined}/>
         }
         if (route.tab === "progress") {
@@ -593,7 +596,7 @@ function App() {
             </>
         }
         return <>
-            <FeedbackInbox analysisId={attemptId} attemptType={result?.attempt_type} unreadByType={notifSummary.by_attempt_type} blocked={pending || loadingDocs || drafts.generating || busy} onStatus={respondToMentor} />
+            <FeedbackInbox analysisId={attemptId} attemptType={result?.attempt_type} unreadByType={notifSummary.by_attempt_type} blocked={pending || loadingDocs || drafts.generating || busy || quickBusy || restoring} onStatus={respondToMentor} />
             <SessionJoin />
         </>
     }
@@ -617,6 +620,7 @@ function App() {
             {error && <div className="warning-strip" role="alert">{error}
                 {pending && !busy && <p>This partial review could not be saved. Retrying starts a new review. <button className="btn-ghost" onClick={()=>analyse()}>Retry analysis</button></p>}
             </div>}
+            {inAttempt && session.needsReview && route.tab!=="review" && <p role="status"><Link to={attemptPath(attemptId)}>Check changed suggestions in Review</Link> before generating documents.</p>}
             {inAttempt && (session.feedbackError || ["unsaved","load-error"].includes(session.status)) && <div className="save-report" role="status">
                 {session.status==="load-error" ? "Couldn’t load prior decisions. Changes are paused." : session.status==="unsaved" ? "Unsaved decisions" : ""}
                 {["unsaved","load-error"].includes(session.status) && <button className="btn-ghost" onClick={session.retry}>Retry</button>}
@@ -635,14 +639,14 @@ function App() {
 
             {(route.screen === "setup" || route.screen === "sample") && <>
                 <div className="setup-history"><Link to="/history"><History size={16}/> Past attempts <NotificationBadge count={notifSummary.unread_total}/></Link></div>
-                {result && !busy && <p className="setup-back"><Link to={attemptPath(attemptId, "review")}><ArrowLeft size={14} aria-hidden="true" /> Back to the open attempt</Link></p>}
+                {result && !busy && !quickBusy && <p className="setup-back"><Link to={attemptPath(attemptId, "review")}><ArrowLeft size={14} aria-hidden="true" /> Back to the open attempt</Link></p>}
                 <ResumeSetup file={file} setFile={f=>changeSetup(setFile,f)} jobDescription={jobDescription} setJobDescription={setJobDescription}
                     onAnalyse={() => analyse()} onQuickCoverLetter={generateCoverLetterOnly} busy={busy} quickBusy={quickBusy}
                     needsKey={needsKey || !statusLoaded || keyBusy} upload={upload} guest={user.is_guest}
                     preview={<ParsePreview upload={upload} retry={() => startUpload(file).catch(() => {})}/>}
                     settings={<AnalysisSettings {...{ provider, setProvider:v=>changeSetup(setProvider,v), visibleProviders, useCritic, setUseCritic:v=>changeSetup(setUseCritic,v), localEndpoint, setLocalEndpoint, providerMeta, status, keyBusy, removeKey, apiKey, setApiKey, saveKey, keyMessage, needsKey }} />} />
                 {progress && <AnalysisProgress progress={progress} />}
-                {!result && !busy && <details className="card"><summary>Mentor Feedback &amp; Review Sessions<NotificationBadge count={notifSummary.unread_total} /></summary><div className="prelim-panels"><SessionJoin /><FeedbackInbox showTitle={false} unreadByType={notifSummary.by_attempt_type} blocked={pending || loadingDocs || drafts.generating || busy} onStatus={respondToMentor} /></div></details>}
+                {!result && !busy && <details className="card"><summary>Mentor Feedback &amp; Review Sessions<NotificationBadge count={notifSummary.unread_total} /></summary><div className="prelim-panels"><SessionJoin /><FeedbackInbox showTitle={false} unreadByType={notifSummary.by_attempt_type} blocked={pending || loadingDocs || drafts.generating || busy || quickBusy || restoring} onStatus={respondToMentor} /></div></details>}
             </>}
         </main>
     </>

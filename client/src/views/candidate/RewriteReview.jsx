@@ -23,7 +23,7 @@ export function RewriteReview({result,file,session,analysisId,pending,onRetry}) 
     const current=rows[index]
     const keys=rows.filter(r=>!overridden.has(r.id)).map(r=>r.id)
     const reviewed=keys.filter(key=>decisions[key]!==undefined).length
-    const remaining=eligible(rows,decisions,overridden)
+    const remaining=eligible(rows,decisions,overridden).filter(key=>!session.reopened.includes(key))
     const locked=session.loading || status==="load-error"
     const readOnly=locked || overridden.has(activeKey) || (pending && current?.legacy)
     const close=()=>setDialog("")
@@ -56,7 +56,7 @@ export function RewriteReview({result,file,session,analysisId,pending,onRetry}) 
         </div></>}
     </section>
     const flagged=isFlagged(current)
-    const done=reviewed===keys.length
+    const done=reviewed===keys.length && !session.needsReview
     const source=<SourcePane {...{result,file,current,rows,analysisId}}/>
     return <>
         <div className="desk-status proof-row">
@@ -72,7 +72,8 @@ export function RewriteReview({result,file,session,analysisId,pending,onRetry}) 
                 <button className="btn-ghost" aria-label="Review options" onClick={()=>setDialog("options")}><Ellipsis/></button>
             </div>
         </div>
-        {!!session.reopened.length && <p role="status" className="warning-strip">{session.reopened.length} earlier choices changed or disappeared. Review the remaining wording.</p>}
+        {!!session.reopened.length && <p role="status" className="warning-strip">{session.reopened.length} earlier choices changed or disappeared. Saved choices for the final wording are preserved.
+            {session.reopened.filter(key=>keys.includes(key)).map(key=><button className="btn-ghost" key={key} onClick={()=>select(key)}>Changed during review · {rows.findIndex(r=>r.id===key)+1}</button>)}</p>}
         {done && !locked && <div className="proof-row finished" role="status">
             {pending?"Waiting for more suggestions…":<>Review complete · {keys.filter(k=>decisions[k]).length} accepted · {keys.filter(k=>decisions[k]===false).length} kept original {docs}</>}
         </div>}

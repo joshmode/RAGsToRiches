@@ -16,22 +16,31 @@ export function JobMatching({ blocked, result, provider, localEndpoint, jobMatch
 
     function patch(fields) { if (curIdRef.current==null) return; setJobMatch(prev => ({ ...prev, ...fields })) }
 
+    const revision=useRef(0)
+    function changeAd(fields) {
+        revision.current++
+        setError("")
+        patch({comparison:null,company:"",jobId:null,...fields})
+    }
     async function scrape() {
+        const request=++revision.current
         setScrapeBusy(true)
         setError("")
         try {
             const res = await api.post("/scrape/jd", { url })
-            patch({ comparison:null, scraped: res.data.text || "", jobId: res.data.job_id || null })
-        } catch (err) { setError(getError(err)) } finally { setScrapeBusy(false) }
+            if (request!==revision.current) return
+            changeAd({ scraped: res.data.text || "", jobId: res.data.job_id || null })
+        } catch (err) { if(request===revision.current) setError(getError(err)) } finally { setScrapeBusy(false) }
     }
 
     async function compare() {
         setError("")
         setCompareBusy(true)
+        const request=++revision.current
         const reqId = result.analysis_id
         try {
             const res = await api.post("/scrape/compare", { resume_text: result.raw_text || "", jd_text: scraped || result.job_description || "", provider, local_endpoint: localEndpoint, job_id: jobId, analysis_id: result.analysis_id })
-            if (reqId !== curIdRef.current) return // a newer analysis replaced this one while the request was in flight
+            if (request!==revision.current || reqId !== curIdRef.current) return // a newer analysis replaced this one while the request was in flight
             if (res.data.error) {
                 setError(`Comparison failed: ${res.data.error}`)
                 patch({ comparison: null })
@@ -39,7 +48,7 @@ export function JobMatching({ blocked, result, provider, localEndpoint, jobMatch
                 patch({ comparison: res.data, company: res.data.company || "" })
             }
         } catch (err) {
-            if (reqId !== curIdRef.current) return
+            if (request!==revision.current || reqId !== curIdRef.current) return
             setError(getError(err))
         } finally { setCompareBusy(false) }
     }
@@ -55,19 +64,19 @@ export function JobMatching({ blocked, result, provider, localEndpoint, jobMatch
 
     const profileError = liProfile?.error
     const activeJD = scraped || result.job_description || ""
-    const anyShortcutBusy = blocked || analysing || busyAction !== "" || compareBusy
+    const anyShortcutBusy = scrapeBusy || blocked || analysing || busyAction !== "" || compareBusy
 
     return <section className="job-matching-page">
 
         <p className="muted">Paste a job ad's link to see how this resume covers it, then re-analyse or write documents for that job.</p>
         <div className="scrape-row">
-            <input className="input-field" aria-label="Job ad link" value={url} onChange={e => patch({ url: e.target.value, scraped:"", comparison:null, jobId:null })} placeholder="Enter Job Description URL" />
-            <button className="job-match-action" onClick={scrape} disabled={scrapeBusy}>{scrapeBusy ? <><span className="spinner" />Reading…</> : "Read job ad"}</button>
+            <input className="input-field" aria-label="Job ad link" value={url} onChange={e => changeAd({url:e.target.value,scraped:""})} placeholder="Enter Job Description URL" />
+            <button className="job-match-action" onClick={scrape} disabled={scrapeBusy || compareBusy || !url.trim()}>{scrapeBusy ? <><span className="spinner" />Reading…</> : "Read job ad"}</button>
         </div>
-        {scraped && <textarea className="input-field document-editor" aria-label="Scraped job description" value={scraped} onChange={e => patch({ scraped: e.target.value, comparison:null })} />}
+        {scraped && <textarea className="input-field document-editor" aria-label="Scraped job description" value={scraped} onChange={e => changeAd({scraped:e.target.value})} />}
         {error && <p className="error-msg">{error}</p>}
 
-        <button className="job-match-action job-match-compare" onClick={compare} disabled={compareBusy || (!scraped && !result.job_description)}>
+        <button className="job-match-action job-match-compare" onClick={compare} disabled={scrapeBusy || compareBusy || (!scraped && (!!url || !result.job_description))}>
             {compareBusy ? <><span className="spinner" />Comparing…</> : "Compare Resume to Job"}
         </button>
 

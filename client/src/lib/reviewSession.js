@@ -33,3 +33,12 @@ export function overriddenKeys(items,feedback,analysisId) {
     return new Set(items.filter(x=>active.some(f=>f.feedback_type==="section_edit" ? f.section===x.section
         : f.feedback_type==="edit" && f.suggestion_key===x.id)).map(x=>x.id))
 }
+
+export function hydrateChoices(saved,early,final,local) {
+    const checked=reconcile(early,final,local)
+    return {
+        decisions:{...saved,...checked.decisions},
+        reopened:checked.reopened,
+        ops:Object.entries(checked.decisions).map(([key,value])=>({key,value})),
+    }
+}
