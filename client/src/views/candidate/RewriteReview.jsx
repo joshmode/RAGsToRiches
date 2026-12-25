@@ -1,12 +1,10 @@
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react"
+import { Suspense, lazy, useEffect, useMemo, useState } from "react"
 import { AlertTriangle, Check, CheckCircle2, ChevronLeft, ChevronRight, Info, Lightbulb, ShieldCheck, Tag, X, XCircle } from "lucide-react"
 import api from "../../api/client"
-import { getError } from "../../lib/errors"
 import { parseTs } from "../../lib/format"
 import { DocumentDiff } from "../../components/DocumentDiff"
 import { MentorSuggestionBlock, editSupersedes } from "../../components/MentorSuggestionBlock"
 import { AnnotationThread } from "../../components/AnnotationThread"
-import { toast } from "../../components/Toast"
 import { SEVERITY_LABEL, claimFlags, criticNote, isActionable, isFlagged, keywordNote } from "../../lib/review"
 
 const PdfViewer = lazy(() => import("../../components/PdfViewer"))
@@ -29,8 +27,8 @@ function GuardSummary({ result, flagged }) {
     return <p className="guard-summary"><ShieldCheck size={14} /> Claim checks: {parts.join(" · ")}.</p>
 }
 
-export function RewriteReview({ result, file, decisions, setDecisions, analysisId, pending = false }) {
-    const [activeKey, setActiveKey] = useState(null)
+export function RewriteReview({ result, file, session, analysisId, pending = false }) {
+    const {activeKey,select:setActiveKey,decisions}=session
     const [error, setError] = useState("")
     const [mentorEdits, setMentorEdits] = useState({})
     const actionable = useMemo(() => Object.entries(result.rewrites || {}).flatMap(([section, items]) => items.map((item, index) => ({ section, item, index, key: item.id || `${section}_${index}` })).filter(({ item }) => isActionable(item))), [result])
@@ -69,30 +67,11 @@ export function RewriteReview({ result, file, decisions, setDecisions, analysisI
     })), [actionable])
     const isPdf = file?.type === "application/pdf"
 
-    // decisions show at once and save in the background. one request after another,
-    // so a quick change of mind can't land before the choice it replaced
-    const queueRef = useRef(Promise.resolve())
-    function persist(request) {
-        if (!analysisId) return  // still streaming, App saves these once the attempt has an id
-        queueRef.current = queueRef.current.then(request).then(
-            () => setError(""),
-            err => setError(`Couldn't save a decision: ${getError(err)}. It's still shown here, so try again.`),
-        )
-    }
-
-    // every decision at once, for accept all and clear
-    function save(next) {
-        setDecisions(next)
-        persist(() => api.post(`/analysis/${analysisId}/decisions`, { decisions: next }))
-    }
-
-    // deciding auto moves on to the next suggestion, without waiting for the save
     function decide(value) {
-        if (!current) return
-        const key = current.key
-        setDecisions({ ...decisions, [key]: value })
-        persist(() => api.put(`/analysis/${analysisId}/decisions/${encodeURIComponent(key)}`, { decision: value }))
-        if (count > 1) goTo(active + 1)
+        if (!current || session.loading || session.status==="load-error") return
+        if (value && isFlagged(current.item) && !window.confirm("Have you verified this wording?")) return
+        session.decide(current.key,value)
+        if (count>1) goTo(active+1)
     }
 
     // ignored while typing so it can't hijack the comment box
@@ -112,15 +91,7 @@ export function RewriteReview({ result, file, decisions, setDecisions, analysisI
 
     // flagged rewrites claim something the original doesn't, so a bulk accept leaves
     // them for the candidate to decide one by one
-    function acceptAllUnflagged() {
-        const next = { ...decisions }
-        for (const { key, item } of actionable) {
-            if (!isFlagged(item) && next[key] === undefined) next[key] = true
-        }
-        save(next)
-        const left = actionable.filter(({ key, item }) => isFlagged(item) && next[key] === undefined).length
-        if (left) toast(`${left} flagged suggestion${left === 1 ? " was" : "s were"} left for you to review one at a time`)
-    }
+    function acceptAllUnflagged() { session.bulk() }
 
     if (!count && pending) return <div className="card muted">Suggestions appear here as each batch of bullets is rewritten.</div>
     if (!count) return <div className="card muted">No rewrite-worthy sentences were detected. Header and label lines were skipped.</div>
@@ -140,7 +111,7 @@ export function RewriteReview({ result, file, decisions, setDecisions, analysisI
             <span className="toolbar-spacer" />
             <span className="kbd-hint"><kbd>A</kbd> accept · <kbd>D</kbd> dismiss · <kbd>←</kbd><kbd>→</kbd> navigate</span>
             <button className="btn-secondary" disabled={pending} title={pending ? "Available once every suggestion is in" : flaggedCount ? "Flagged suggestions are left for you to decide" : undefined} onClick={acceptAllUnflagged}>{flaggedCount ? "Accept all unflagged" : "Accept all"}</button>
-            <button className="btn-ghost" onClick={() => save({})}>Clear decisions</button>
+            <button className="btn-ghost" disabled={pending || session.blocked} onClick={() => session.clear()}>Clear decisions</button>
         </div>
         <div className="two-col-pdf"><div><span className="section-label">Highlighted Resume</span>{isPdf
             ? <div className="pdf-shell"><Suspense fallback={<p className="muted pdf-viewer-note">Loading the preview…</p>}><PdfViewer file={file} highlights={highlights} activeId={current.key} title="Your resume, with the suggestions highlighted" /></Suspense></div>

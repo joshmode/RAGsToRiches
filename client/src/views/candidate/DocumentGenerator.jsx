@@ -14,7 +14,7 @@ function SavedIndicator({ state }) {
     return <span className={`saved-indicator ${state}`}>{state === "saving" ? <><Loader2 size={12} className="spin-icon" /> Saving…</> : <><CheckCircle2 size={12} /> Saved</>}</span>
 }
 
-export function DocumentGenerator({ type, result, provider, localEndpoint, decisions, analysisId, text, setText, onExport, fullName, company, onChangeJobDescription }) {
+export function DocumentGenerator({ blocked, type, result, provider, localEndpoint, decisions, analysisId, text, setText, onExport, fullName, company, onChangeJobDescription }) {
     const [busy, setBusy] = useState(false)
     const [exportBusy, setExportBusy] = useState(false)
     const [error, setError] = useState("")
@@ -123,8 +123,8 @@ export function DocumentGenerator({ type, result, provider, localEndpoint, decis
         <h2 className="view-title">Generate {title}</h2>
         <p className="muted">{type === "cv" ? "The generated CV applies accepted rewrites and keeps dismissed original text. Your last generated version is saved automatically." : "Generate a professional cover letter tailored to the job description. Your last generated version is saved automatically."}</p>
         <div className="doc-generate-row">
-            <button className="btn-primary generate-btn" disabled={busy} onClick={generate}>{busy ? <><span className="spinner" />Generating — usually under a minute...</> : text ? `Regenerate ${title}` : `Generate ${title}`}</button>
-            {onChangeJobDescription && <button className="btn-secondary generate-btn" disabled={busy} onClick={() => { setJdDraft(result.job_description || ""); setJdEditorOpen(o => !o) }}>
+            <button className="btn-primary generate-btn" disabled={blocked || busy} onClick={generate}>{busy ? <><span className="spinner" />Generating — usually under a minute...</> : text ? `Regenerate ${title}` : `Generate ${title}`}</button>
+            {onChangeJobDescription && <button className="btn-secondary generate-btn" disabled={blocked || busy} onClick={() => { setJdDraft(result.job_description || ""); setJdEditorOpen(o => !o) }}>
                 <FileEdit size={14} /> Change Job Description
             </button>}
         </div>
@@ -133,8 +133,8 @@ export function DocumentGenerator({ type, result, provider, localEndpoint, decis
             <p className="muted">Editing this reuses your existing resume analysis - only the Cover Letter and Keyword Gap are regenerated.</p>
             <textarea className="input-field" aria-label="Job description" value={jdDraft} onChange={e => setJdDraft(e.target.value)} placeholder="Paste the job description here" />
             <div className="composer-actions">
-                <button className="btn-primary" disabled={jdBusy} onClick={saveJobDescription}>{jdBusy ? <><span className="spinner" /> Regenerating…</> : "Save & Regenerate"}</button>
-                <button className="btn-ghost" disabled={jdBusy} onClick={() => setJdEditorOpen(false)}>Cancel</button>
+                <button className="btn-primary" disabled={blocked || jdBusy} onClick={saveJobDescription}>{jdBusy ? <><span className="spinner" /> Regenerating…</> : "Save & Regenerate"}</button>
+                <button className="btn-ghost" disabled={blocked || jdBusy} onClick={() => setJdEditorOpen(false)}>Cancel</button>
             </div>
         </div>}
         {error && <p className="error-msg">{error}</p>}
