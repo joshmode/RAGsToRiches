@@ -54,12 +54,13 @@ export function JobMatching({ blocked, result, provider, localEndpoint, jobMatch
     }
 
     async function scrapeLinkedIn() {
+        const request=++revision.current
         setLinkedinBusy(true)
         setError("")
         try {
             const res = await api.post("/scrape/linkedin", { url: linkedinUrl })
-            patch({ liProfile: res.data.profile || res.data })
-        } catch (err) { setError(getError(err)) } finally { setLinkedinBusy(false) }
+            if (request===revision.current) patch({ liProfile: res.data.profile || res.data })
+        } catch (err) { if(request===revision.current) setError(getError(err)) } finally { setLinkedinBusy(false) }
     }
 
     const profileError = liProfile?.error

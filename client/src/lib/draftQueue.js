@@ -48,5 +48,5 @@ export function createDraftQueue(save,onState,clock=globalThis) {
         timer=clock.setTimeout(flush,1500)
     }
     return {hydrate,edit,flush,retry(){ failed=false; return flush() },
-        dispose(){disposed=true;cancelTimer()},isDirty:()=>dirty}
+        dispose(){disposed=true;cancelTimer()},isDirty:()=>dirty && !!String(text || "").trim()}
 }

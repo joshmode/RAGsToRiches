@@ -36,7 +36,7 @@ export function useDocumentDraft(userId,analysisId,tab) {
         bump(n=>n+1)
     }
     function dirty() { return [...queues.current.values()].some(q=>q.isDirty()) }
-    function flush() { return Promise.all([...queues.current.values()].map(q=>q.flush())).then(ok=>ok.every(Boolean)) }
+    function flush() { return Promise.all([...queues.current.values()].filter(q=>q.isDirty()).map(q=>q.flush())).then(ok=>ok.every(Boolean)) }
     useEffect(()=>{
         const current=queues.current
         return ()=>{ for(const queue of current.values()) queue.flush() }

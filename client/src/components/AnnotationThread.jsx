@@ -25,6 +25,7 @@ function Thread({ scope, analysisId, suggestionKey, section, viewerRole = "candi
     useEffect(()=>{
         if (!analysisId || !suggestionKey) return
         let live=true
+        setError("")
         api.get("/annotations/"+analysisId).then(({data})=>{
             if (live) setAnnotations(data.filter(a=>a.key===suggestionKey))
         }).catch(()=>{if (live) setError("Couldn’t load discussion.")})
@@ -55,7 +56,7 @@ function Thread({ scope, analysisId, suggestionKey, section, viewerRole = "candi
         ))}
         <div className="annotation-input">
             <input disabled={busy} className="input-field" aria-label="Add a comment" value={comment} onChange={e => setComment(e.target.value)} placeholder={viewerRole === "mentor" ? "Reply or leave a note for the candidate" : "Ask a question or leave a comment for your mentor"} />
-            <button className="btn-secondary" onClick={postComment}>Post Comment</button>
+            <button disabled={busy} className="btn-secondary" onClick={postComment}>Post Comment</button>
         </div>
     </div>
 }

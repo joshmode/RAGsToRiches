@@ -39,5 +39,6 @@ test("serialize subsequent input and suppress stale save indicators",async()=>{
     assert.deepEqual(writes,["x","xy"])
     assert.equal(states.at(-1),"saved")
     q.edit(""); assert.equal(await q.flush(),false)
+    assert.equal(q.isDirty(),false)
     assert.equal(states.at(-1),"empty")
 })

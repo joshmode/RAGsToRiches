@@ -48,6 +48,7 @@ export function FeedbackComposer({ candidateId, analysisId, prefill, onSent, can
             setSuggestedText("")
             setComment("")
             draft.current=null
+            setSending(false)
             onSent?.(suggestedText)
         } catch (err) {
             draft.current="dirty"

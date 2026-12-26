@@ -78,6 +78,9 @@ export function CandidateDetail({ guard, candidate, onBack, notifSummary, refres
         setSectionEdit(null)
         setReviseFrom(null)
         setAnalysis(null)
+        setResumePdf(null)
+        setPreviewMd("")
+        setEdited("")
         setDirty(false)
         setDiff(null)
         setMoreOpen(false)
@@ -337,33 +340,8 @@ export function CandidateDetail({ guard, candidate, onBack, notifSummary, refres
                 </div>
             )) : <p className="muted">No cover letters generated yet.</p>)}
         </div>}
-        {historyTab === "cover_letter" && <CoverLetterWorkspace draft={draft} candidate={candidate} attempts={clAtts} sent={sent} onSent={load} unreadById={notifSummary?.by_analysis_id} />}
+        {historyTab === "cover_letter" && <CoverLetterWorkspace draft={draft} candidate={candidate} attempts={clAtts} sent={sent} onSent={load} refreshNotifs={refreshNotifs} unreadById={notifSummary?.by_analysis_id} />}
         {historyTab === "resume" && <div className="two-col">
-            {analysis && <div className="mentor-source">                {analysis && !diff && <MentorSource key={analysis.id} title={candidate.name+" · Analysis #"+analysis.id}>
-                    {/* header + toggle + viewer stay pinned while the sections scroll */}
-                    <div className="mentor-pdf-sticky">
-                        <span className="section-label">Analysis #{analysis.id} · {analysis.score}/100 · {formatDateTime(analysis.created_at)}</span>
-                        <div className="mentor-preview-toggle">
-                            <button className={previewMode === "original" ? "active" : ""} onClick={() => setPreviewMode("original")}>Original PDF</button>
-                            <button className={previewMode === "rewritten" ? "active" : ""} onClick={() => setPreviewMode("rewritten")}>Rewritten Preview</button>
-                        </div>
-                        {previewMode === "original" && (resumePdf === undefined
-                            ? <div className="pdf-shell"><p className="muted pdf-viewer-note">Loading the preview…</p></div>
-                            : resumePdf
-                                ? <div className="pdf-shell"><Suspense fallback={<p className="muted pdf-viewer-note">Loading the preview…</p>}><PdfViewer file={resumePdf} highlights={highlights} activeId={highlightActiveKey} title="Candidate resume, with the suggestions highlighted" /></Suspense></div>
-                                : <div className="card muted">Source preview is available for PDF uploads only.</div>
-                        )}
-                    </div>
-                    {previewMode === "rewritten" && <>
-                        <textarea aria-label="Rewritten résumé" disabled={sending || !previewMd} className="input-field doc-editor mentor-preview-editor" value={edited} onChange={e => { setEdited(e.target.value); setDirty(e.target.value !== previewMd) }} />
-                        <article className="card markdown-preview doc-preview"><ReactMarkdown>{edited}</ReactMarkdown></article>
-                        <div className="mentor-preview-actions">
-                            <button className="btn-primary" onClick={doneEditing} disabled={!dirty || sending}><Check size={15} /> Send preview to {candidate.name} · #{analysis.id}</button>
-                            <button className="btn-ghost" onClick={discardEditing} disabled={!dirty || sending}>Discard Without Saving</button>
-                        </div>
-                    </>}
-                </MentorSource>}
-            </div>}
             <div>
                 <details className="card mentor-history-card" open={historyOpen} onToggle={e => setHistoryOpen(e.currentTarget.open)}>
                     <summary>Analysis History {historyOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}</summary>
@@ -436,6 +414,30 @@ export function CandidateDetail({ guard, candidate, onBack, notifSummary, refres
                     </details>
                 })}
             </div>
+            {analysis && <div className="mentor-source">{analysis && !diff && <MentorSource key={analysis.id} title={candidate.name+" · Analysis #"+analysis.id}>
+                {/* header + toggle + viewer stay pinned while the sections scroll */}
+                <div className="mentor-pdf-sticky">
+                    <span className="section-label">Analysis #{analysis.id} · {analysis.score}/100 · {formatDateTime(analysis.created_at)}</span>
+                    <div className="mentor-preview-toggle">
+                        <button className={previewMode === "original" ? "active" : ""} onClick={() => setPreviewMode("original")}>Original PDF</button>
+                        <button className={previewMode === "rewritten" ? "active" : ""} onClick={() => setPreviewMode("rewritten")}>Rewritten Preview</button>
+                    </div>
+                    {previewMode === "original" && (resumePdf === undefined
+                        ? <div className="pdf-shell"><p className="muted pdf-viewer-note">Loading the preview…</p></div>
+                        : resumePdf
+                            ? <div className="pdf-shell"><Suspense fallback={<p className="muted pdf-viewer-note">Loading the preview…</p>}><PdfViewer file={resumePdf} highlights={highlights} activeId={highlightActiveKey} title="Candidate resume, with the suggestions highlighted" /></Suspense></div>
+                            : <div className="card muted">Source preview is available for PDF uploads only.</div>
+                    )}
+                </div>
+                {previewMode === "rewritten" && <>
+                    <textarea aria-label="Rewritten résumé" disabled={sending || !previewMd} className="input-field doc-editor mentor-preview-editor" value={edited} onChange={e => { setEdited(e.target.value); setDirty(e.target.value !== previewMd) }} />
+                    <article className="card markdown-preview doc-preview"><ReactMarkdown>{edited}</ReactMarkdown></article>
+                    <div className="mentor-preview-actions">
+                        <button className="btn-primary" onClick={doneEditing} disabled={!dirty || sending}><Check size={15} /> Send preview to {candidate.name} · #{analysis.id}</button>
+                        <button className="btn-ghost" onClick={discardEditing} disabled={!dirty || sending}>Discard Without Saving</button>
+                    </div>
+                </>}
+            </MentorSource>}</div>}
             {!analysis && <div>
                 {diff && <>
                     <span className="section-label">Resume Diff · #{diff.from.id} ({diff.from.score}/100) → #{diff.to.id} ({diff.to.score}/100)</span>

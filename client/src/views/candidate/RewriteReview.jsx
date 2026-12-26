@@ -87,14 +87,14 @@ export function RewriteReview({result,file,session,analysisId,pending,onRetry}) 
                         <button className="btn-secondary" aria-label="Next suggestion" onClick={()=>move(1)}><ChevronRight size={18}/></button>
                     </div>
                 </div>
-                <CoachingNote current={current} session={session} key={current.id}>
+                <CoachingNote current={current} session={session} key={`note-${current.id}`}>
                     {decisions[activeKey]!==undefined && !overridden.has(activeKey) && <p className="choice-state">{decisions[activeKey]?"Accepted":"Original kept"}</p>}
                     {!overridden.has(activeKey) && <div className="proof-decisions">
                         <button disabled={readOnly} className={flagged?"btn-primary":"btn-secondary"} onClick={()=>decide(false)}>Keep original {shortcuts && <kbd>D</kbd>}</button>
                         <button disabled={readOnly} className={flagged?"btn-secondary":"btn-primary"} onClick={()=>decide(true)}>{flagged?"Review claim":done?"Accept":"Accept & next"} {shortcuts && <kbd>A</kbd>}</button>
                     </div>}
                 </CoachingNote>
-                <details className="discussion" key={current.id}><summary>Mentor discussion</summary>
+                <details className="discussion" key={`discussion-${current.id}`}><summary>Mentor discussion</summary>
                     {analysisId?<AnnotationThread analysisId={analysisId} suggestionKey={current.id} section={current.section}/> : <p>Discussion opens when analysis finishes.</p>}
                 </details>
             </div>

@@ -11,7 +11,8 @@ import { promisify } from "node:util"
 // Run the actual bundle in a clean Chrome profile with synthetic, loopback-only data.
 const chrome=process.env.CHROME_BIN || ["/usr/bin/google-chrome","/usr/bin/chromium"].find(p=>existsSync(p))
 const row={id:"work1",section:"Experience",original:"Tested software.",rewritten:"Reduced errors by 18%.",new_claims:["18%"],framework_used:"STAR"}
-const results={score:{total:72},sections:{Experience:[row.original]},rewrites:{Experience:[row]},raw_text:row.original,parsed_resume:{contact:{name:"Example"}}}
+const row2={id:"work2",section:"Experience",original:"Built internal tools.",rewritten:"Built internal tools for 4 teams.",framework_used:"STAR"}
+const results={score:{total:72},sections:{Experience:[row.original,row2.original]},rewrites:{Experience:[row,row2]},raw_text:row.original,parsed_resume:{contact:{name:"Example"}}}
 const responses={
     "/auth/me":{user:{id:1,role:"candidate",display_name:"Example"}},
     "/mentor/dashboard":{sessions:[],candidates:[{id:1,name:"Alex"},{id:2,name:"Blair"}]},
@@ -86,6 +87,10 @@ async function exercise() {
             cancel.click()
             await sleep(60)
             doc().querySelector(".proof-decisions button").click()
+            await sleep(80)
+            if(!doc().querySelector(".suggestion-nav .btn-ghost").innerText.includes("2 / 2")) issues.push("did not advance")
+            if(doc().querySelectorAll(".proof-note").length!==1) issues.push("previous suggestion left mounted")
+            doc().querySelector(".proof-decisions button").click()
             await waitFor(".choice-state")
         }
     }
@@ -125,7 +130,7 @@ test("browser: review claim, keep original and check responsive attempt tabs",{s
         await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve))
         const {stdout}=await promisify(execFile)(chrome,["--headless","--disable-background-networking","--disable-gpu","--user-data-dir="+profile,"--dump-dom","--virtual-time-budget=45000","http://127.0.0.1:"+server.address().port+"/probe"],{timeout:60000})
         assert.ok(stdout.includes("<body>browser passed</body>"),stdout.slice(0,500))
-        assert.deepEqual(writes,[{decision:false}])
+        assert.deepEqual(writes,[{decision:false},{decision:false}])
         assert.deepEqual(saves.map(x=>[x.analysis_id,x.document_type,x.content]),[[42,"cv","Updated draft"]])
     } finally {
         server.close()

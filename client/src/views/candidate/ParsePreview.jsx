@@ -37,6 +37,6 @@ export function ParsePreview({ upload, retry }) {
             </span>
         </p>}
         {ocrUsed && <p className="parse-preview-line muted">This was a scanned PDF, so the text was read with OCR. Check the extracted sections once it's analysed.</p>}
-        {warnings.map(warning => <p className="parse-preview-line parse-preview-warning" key={warning}><AlertTriangle size={14} /> <span>{warning}</span></p>)}
+        {warnings.map((warning, index) => <p className="parse-preview-line parse-preview-warning" key={warning + index}><AlertTriangle size={14} /> <span>{warning}</span></p>)}
     </div>
 }

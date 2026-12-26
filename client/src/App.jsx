@@ -155,14 +155,16 @@ function App() {
         api.get("/analysis/history").then(res => setHistory(res.data)).catch(() => setHistory([]))
     }, [user])
 
-    function changeSetup(change, value) {
+    function changeSetup(change, value, { resetKey = false } = {}) {
         if (busy || quickBusy || restoringRef.current || !canLeave()) return
         session.begin()
         setResult(null)
         setAnalysisId(null)
         setDocs({cv:"",cover_letter:""})
-        setKeyMessage("")
-        setApiKey("")
+        if (resetKey) {
+            setKeyMessage("")
+            setApiKey("")
+        }
         change(value)
     }
 
@@ -644,7 +646,7 @@ function App() {
                     onAnalyse={() => analyse()} onQuickCoverLetter={generateCoverLetterOnly} busy={busy} quickBusy={quickBusy}
                     needsKey={needsKey || !statusLoaded || keyBusy} upload={upload} guest={user.is_guest}
                     preview={<ParsePreview upload={upload} retry={() => startUpload(file).catch(() => {})}/>}
-                    settings={<AnalysisSettings {...{ provider, setProvider:v=>changeSetup(setProvider,v), visibleProviders, useCritic, setUseCritic:v=>changeSetup(setUseCritic,v), localEndpoint, setLocalEndpoint, providerMeta, status, keyBusy, removeKey, apiKey, setApiKey, saveKey, keyMessage, needsKey }} />} />
+                    settings={<AnalysisSettings {...{ provider, setProvider:v=>changeSetup(setProvider,v,{resetKey:true}), visibleProviders, useCritic, setUseCritic:v=>changeSetup(setUseCritic,v), localEndpoint, setLocalEndpoint, providerMeta, status, keyBusy, removeKey, apiKey, setApiKey, saveKey, keyMessage, needsKey }} />} />
                 {progress && <AnalysisProgress progress={progress} />}
                 {!result && !busy && <details className="card"><summary>Mentor Feedback &amp; Review Sessions<NotificationBadge count={notifSummary.unread_total} /></summary><div className="prelim-panels"><SessionJoin /><FeedbackInbox showTitle={false} unreadByType={notifSummary.by_attempt_type} blocked={pending || loadingDocs || drafts.generating || busy || quickBusy || restoring} onStatus={respondToMentor} /></div></details>}
             </>}

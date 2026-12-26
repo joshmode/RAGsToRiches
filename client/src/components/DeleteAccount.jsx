@@ -31,11 +31,11 @@ export function DeleteAccount({ user, onClose, onDeleted }) {
                     ? "This deletes the resumes, analyses and documents in this session now, instead of within a day."
                     : "This permanently deletes your account and every resume, analysis, document and piece of mentor feedback in it. It can't be undone."}</p>
                 {!guest && <label className="form-group">Your password
-                    <input className="input-field" type="password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} required />
+                    <input data-initial={!guest ? "" : undefined} className="input-field" type="password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} required />
                 </label>}
                 {error && <p className="error-msg" role="alert">{error}</p>}
                 <div className="modal-actions">
-                    <button type="button" className="btn-ghost" onClick={onClose} disabled={busy} data-initial>Cancel</button>
+                    <button type="button" className="btn-ghost" onClick={onClose} disabled={busy} data-initial={guest ? "" : undefined}>Cancel</button>
                     <button type="submit" className="btn-destructive" disabled={busy || (!guest && !password)}>
                         <Trash2 size={14} aria-hidden="true" /> {busy ? "Deleting…" : guest ? "Delete session" : "Delete my account"}
                     </button>

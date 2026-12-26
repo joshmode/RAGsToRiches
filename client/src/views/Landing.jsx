@@ -14,6 +14,11 @@ export function Landing() {
     const [busy,setBusy] = useState("")
     const [error,setError] = useState("")
     const [register,setRegister] = useState(false)
+    const [authKey,setAuthKey] = useState(0)
+    function openAuth(register) {
+        setRegister(register)
+        setAuthKey(k => k + 1)
+    }
     async function start(path) {
         setBusy(path)
         setError("")
@@ -24,8 +29,8 @@ export function Landing() {
     return <div className="landing">
         <header className="app-header">
             <Brand/>
-            <a className="btn-ghost landing-signin" href="#sign-in" onClick={() => setRegister(false)}>Sign in</a>
-            <a className="btn-secondary create-link" href="#sign-in" onClick={() => setRegister(true)}>Create account</a>
+            <a className="btn-ghost landing-signin" href="#sign-in" onClick={() => openAuth(false)}>Sign in</a>
+            <a className="btn-secondary create-link" href="#sign-in" onClick={() => openAuth(true)}>Create account</a>
         </header>
         <main className="app-container">
             {notice && <p role="status">{notice}</p>}
@@ -48,7 +53,7 @@ export function Landing() {
                     <Swift/>
                 </figure>
             </section>
-            <AuthCard key={String(register)} id="sign-in" initialRegister={register}/>
+            <AuthCard key={authKey} id="sign-in" initialRegister={register}/>
         </main>
     </div>
 }

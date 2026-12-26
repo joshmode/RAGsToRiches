@@ -33,6 +33,8 @@ export default function PdfViewer({ file, highlights = [], activeId = "", title 
         if (!file || width <= 0) return undefined
         let cancelled = false
         let doc = null
+        setPages([])
+        setError("")
         async function render() {
             try {
                 const data = new Uint8Array(await file.arrayBuffer())
@@ -59,7 +61,7 @@ export default function PdfViewer({ file, highlights = [], activeId = "", title 
                 setPages(rendered)
                 setError("")
             } catch {
-                if (!cancelled) setError("This PDF couldn't be displayed. The suggestions still work without it.")
+                if (!cancelled) { setPages([]); setError("This PDF couldn't be displayed. The suggestions still work without it.") }
             }
         }
         render()
