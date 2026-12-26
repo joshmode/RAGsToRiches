@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react"
 import { Link, NavLink } from "react-router-dom"
 import {
     MessageSquareText, FileEdit, Users, BarChart3, Briefcase, ChevronDown, UploadCloud, Sparkles, ClipboardCheck,
-    FileOutput, Download, Check, Loader2, LogIn, LogOut, History, SunMoon, Trash2, UserRound,
+    FileOutput, Download, Check, Loader2, LogIn, LogOut, History, SunMoon, Trash2, UserRound, Menu,
 } from "lucide-react"
 import { NotificationBadge } from "./NotificationBadge"
 import { TABS, attemptPath } from "../lib/routes"
@@ -44,22 +44,22 @@ function AccountMenu({ user, onLogout, onDeleteAccount }) {
     }, [open])
 
     return <div className="account-menu" ref={wrapRef}>
-        <button type="button" className="account-toggle" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(o => !o)}>
+        <button type="button" className="account-toggle" aria-label={user.display_name + " account options"} aria-expanded={open} onClick={() => setOpen(o => !o)}>
             <UserRound size={15} aria-hidden="true" />
             <span className="account-name">{user.display_name}</span>
             {user.is_guest && !/^guest\b/i.test(user.display_name || "") && <span className="guest-tag">Guest</span>}
             <ChevronDown size={14} aria-hidden="true" />
         </button>
-        {open && <div className="account-dropdown" role="menu">
-            {user.role === "candidate" && <Link role="menuitem" to="/history" onClick={() => setOpen(false)}><History size={14} aria-hidden="true" /> Past attempts</Link>}
+        {open && <div className="account-dropdown">
+            {user.role === "candidate" && <Link to="/history" onClick={() => setOpen(false)}><History size={14} aria-hidden="true" /> Past attempts</Link>}
             {/* stays open so it can be clicked round to the one wanted */}
-            <button type="button" role="menuitem" onClick={() => { const next = nextTheme(theme); applyTheme(next); setTheme(next) }}>
+            <button type="button" onClick={() => { const next = nextTheme(theme); applyTheme(next); setTheme(next) }}>
                 <SunMoon size={14} aria-hidden="true" /> Theme: {THEMES.find(t => t.key === theme).label}
             </button>
-            {onDeleteAccount && <button type="button" role="menuitem" onClick={() => { setOpen(false); onDeleteAccount() }}>
+            {onDeleteAccount && <button type="button" onClick={() => { setOpen(false); onDeleteAccount() }}>
                 <Trash2 size={14} aria-hidden="true" /> {user.is_guest ? "Delete my data now" : "Delete account"}
             </button>}
-            <button type="button" role="menuitem" onClick={() => { setOpen(false); onLogout() }}>
+            <button type="button" onClick={() => { setOpen(false); onLogout() }}>
                 {user.is_guest ? <><LogIn size={14} aria-hidden="true" /> Sign in or register</> : <><LogOut size={14} aria-hidden="true" /> Sign out</>}
             </button>
         </div>}
@@ -68,11 +68,17 @@ function AccountMenu({ user, onLogout, onDeleteAccount }) {
 
 // one slim bar on every screen, with the attempt's tabs in it when one is open
 export function AppHeader({ user, onLogout, onDeleteAccount, children }) {
-    return <header className="app-header">
+    const [open,setOpen] = useState(false)
+    return <><a className="skip" href="#content">Skip to content</a><header className="app-header" onKeyDown={e => {
+        if (e.key === "Escape" && open) { setOpen(false); e.currentTarget.querySelector(".mobile-toggle")?.focus() }
+    }}>
         <Brand />
-        {children}
+        {children && <>
+            <button className="btn-ghost mobile-toggle" aria-expanded={open} onClick={() => setOpen(!open)}><Menu size={18}/> Menu</button>
+            <div className={"proof-nav" + (open ? " is-open" : "")} onClick={() => setOpen(false)}>{children}</div>
+        </>}
         {user && <AccountMenu user={user} onLogout={onLogout} onDeleteAccount={onDeleteAccount} />}
-    </header>
+    </header></>
 }
 
 export function TopNav({ attemptId, badges = {} }) {

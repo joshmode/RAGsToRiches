@@ -1,105 +1,87 @@
-import { useCallback, useEffect, useState } from "react"
-import { Check, CheckCircle2, X, XCircle } from "lucide-react"
+import { useEffect, useRef, useState } from "react"
 import api from "../../api/client"
 import { getError } from "../../lib/errors"
-import { capitalize, formatShortDate, parseTs } from "../../lib/format"
+import { capitalize, formatShortDate } from "../../lib/format"
+import { groupFeedback } from "../../lib/feedback"
 import { NotificationBadge } from "../../components/NotificationBadge"
 import { DocumentDiff } from "../../components/DocumentDiff"
 import { AnnotationThread } from "../../components/AnnotationThread"
 
-// exact match on the open attempt
-export function FeedbackInbox({ analysisId, attemptType, unreadByType = {}, onDocumentAccepted, showTitle = true }) {
-    const [items, setItems] = useState(null)
-    const [error, setError] = useState("")
-    // stops a double-click firing two requests before the re-fetch lands
-    const [busyId, setBusyId] = useState(null)
-    // follows the open attempt 
-    const [tab, setTab] = useState(attemptType === "cover_letter_only" ? "cover_letter" : "resume")
-    useEffect(() => {
-        if (attemptType) setTab(attemptType === "cover_letter_only" ? "cover_letter" : "resume")
-    }, [analysisId, attemptType])
+const label=f=>[f.section,({comment:"Comment",section_edit:"Section edit",edit:f.section==="Cover Letter"?"Suggested edit":"Bullet edit"})[f.feedback_type]].filter(Boolean).join(" · ")
 
-    const load = useCallback(async () => {
-        try { setItems((await api.get("/mentor/feedback/inbox")).data) } catch (err) { setError(getError(err)) }
-    }, [])
-    useEffect(() => { load() }, [analysisId, load])
-
-    async function setStatus(id, status) {
-        if (busyId) return
-        setBusyId(id)
+export function FeedbackInbox({analysisId,attemptType,unreadByType={},onStatus,showTitle=true,blocked}) {
+    const [items,setItems]=useState(null)
+    const [error,setError]=useState("")
+    const [busy,setBusy]=useState(false)
+    const [tab,setTab]=useState(attemptType==="cover_letter_only"?"cover_letter":"resume")
+    const [selected,select]=useState(null)
+    const origin=useRef(null)
+    const heading=useRef(null)
+    async function load() {
+        setError("")
+        try { setItems((await api.get("/mentor/feedback/inbox")).data) }
+        catch(err) { setError(getError(err)) }
+    }
+    useEffect(()=>{load()},[])
+    const active=analysisId || items?.find(f=>f.analysis_id)?.analysis_id
+    const groups=groupFeedback(items || [],active,tab)
+    const rows=groups.flatMap(g=>g.items)
+    const f=rows.find(x=>x.id===selected) || rows[0]
+    const edit=f && f.feedback_type!=="comment"
+    const thread=f?.suggestion_key
+    async function resolve(status) {
+        if (busy || blocked) return
+        setBusy(true)
+        setError("")
         try {
-            const res = await api.post(`/mentor/feedback/${id}/status`, { status })
-            await load()
-            // effective server-side already (see documents.js), so update the open editor
-            if (res.data.document_type && res.data.content !== undefined) {
-                onDocumentAccepted?.(res.data.document_type, res.data.content)
-            }
-        } catch (err) { setError(getError(err)) } finally { setBusyId(null) }
+            const send=()=>api.post("/mentor/feedback/"+f.id+"/status",{status})
+            const res=onStatus ? await onStatus(f,status,send) : await send()
+            if(res) setItems(list=>list.map(item=>item.id===f.id?{...item,status}:item))
+        } catch(err) {setError(getError(err))}
+        finally {setBusy(false)}
     }
-
-    if (error) return <p className="warning-strip">{error}</p>
-    if (!items) return <p className="muted">Loading feedback...</p>
-    const title = showTitle && <h2 className="view-title">Mentor Feedback</h2>
-    if (!items.length) return <section>{title}<div className="card muted">No mentor feedback yet. Join your mentor's review session with the code they give you, and their comments and suggested edits will appear here.</div></section>
-
-    const activeAttempt = analysisId || items.reduce((max, f) => (f.attempt_number || 0) > (max?.attempt_number || 0) ? f : max, null)?.analysis_id
-    const workflowOf = f => f.attempt_type === "cover_letter_only" ? "cover_letter" : "resume"
-    const current = items.filter(f => f.status !== "dismissed" && f.analysis_id === activeAttempt && workflowOf(f) === tab)
-    const previous = items
-        .filter(f => (f.status === "dismissed" || f.analysis_id !== activeAttempt) && workflowOf(f) === tab)
-        .sort((a, b) => parseTs(a.created_at) - parseTs(b.created_at))
-
-    // an accepted section edit supersedes that section's bullets
-    const supersededSections = new Set(
-        items.filter(f => f.analysis_id === activeAttempt && f.feedback_type === "section_edit" && f.status === "accepted").map(f => f.section)
-    )
-
-    const FEEDBACK_TYPE_LABEL = { comment: "Comment", edit: "Bullet Edit", section_edit: "Section Edit" }
-
-    function renderItem(f) {
-        // superseded by a section edit kept for context only
-        const superseded = f.feedback_type === "edit" && f.section && supersededSections.has(f.section)
-        return <div className={`card feedback-item ${f.status} ${f.feedback_type === "section_edit" ? "feedback-item-section-edit" : ""} ${superseded ? "feedback-item-superseded" : ""}`} key={f.id}>
-            <div className="feedback-meta">
-                <b>{f.mentor_name}</b>
-                <span className={`fw-badge ${f.feedback_type === "section_edit" ? "fw-badge-section-edit" : ""}`}>{f.feedback_type === "edit" && f.section === "Cover Letter" ? "Suggested Edit" : (FEEDBACK_TYPE_LABEL[f.feedback_type] || capitalize(f.feedback_type))}</span>
-                {f.section && <span className="status-chip">{f.section}</span>}
-                {f.status === "accepted" ? <span className="decision-flag accepted"><CheckCircle2 size={12} /> Accepted</span>
-                    : f.status === "dismissed" ? <span className="decision-flag dismissed"><XCircle size={12} /> Dismissed</span>
-                    : <span className={`status-chip status-${f.status}`}>{capitalize(f.status)}</span>}
-                {f.attempt_number && <span className="feedback-attempt-meta">Attempt #{f.attempt_number} &bull; {formatShortDate(f.created_at)}</span>}
-            </div>
-            {/* the original stays struck through while the mentor's rewrite is the live
-                proposal, and is restored the moment the rewrite is dismissed */}
-            {(f.feedback_type === "edit" || f.feedback_type === "section_edit") && <DocumentDiff
-                before={f.original_text} after={f.suggested_text}
-                labelBefore={f.feedback_type === "section_edit" ? "Original section" : "Original"}
-                labelAfter="Mentor's rewrite"
-                className={f.status === "dismissed" ? "" : "original-superseded"}
-            />}
-            {f.comment && <p className="feedback-comment">{f.comment}</p>}
-            {f.suggestion_key && f.suggestion_key.startsWith("cover_letter:") && <AnnotationThread analysisId={f.analysis_id} suggestionKey={`cover_letter_feedback:${f.id}`} section="Cover Letter" viewerRole="candidate" />}
-            {superseded ? (
-                <p className="feedback-superseded-note">Section was replaced by mentor rewrite. Please view the Tailored CV preview.</p>
-            ) : f.status === "open" && <div className="composer-actions">
-                <button className="btn-primary" disabled={busyId === f.id} onClick={() => setStatus(f.id, "accepted")}><Check size={15} /> Accept</button>
-                <button className="btn-ghost" disabled={busyId === f.id} onClick={() => setStatus(f.id, "dismissed")}><X size={14} /> Dismiss</button>
-            </div>}
-        </div>
-    }
-
     return <section>
-        {title}
+        {showTitle && <h2 className="view-title">Mentor feedback</h2>}
         <div className="history-type-toggle">
-            <button className={tab === "resume" ? "active" : ""} onClick={() => setTab("resume")}>Resume Analysis<NotificationBadge count={unreadByType.resume_analysis} /></button>
-            <button className={tab === "cover_letter" ? "active" : ""} onClick={() => setTab("cover_letter")}>Cover Letters<NotificationBadge count={unreadByType.cover_letter_only} /></button>
+            {["resume","cover_letter"].map(key=><button key={key} aria-pressed={tab===key} className={tab===key?"active":""}
+                disabled={busy} onClick={()=>{setTab(key);select(null)}}>
+                {key==="resume"?"Résumé":"Cover letters"}<NotificationBadge count={unreadByType[key==="resume"?"resume_analysis":"cover_letter_only"]}/>
+            </button>)}
         </div>
-        <div className="feedback-list">
-            {current.length ? current.map(renderItem) : <p className="muted">No feedback yet for your current attempt.</p>}
-        </div>
-        {previous.length > 0 && <details className="card previous-feedback">
-            <summary>Previous Feedback ({previous.length})</summary>
-            <div className="feedback-list">{previous.map(renderItem)}</div>
-        </details>}
+        {error && <p role="alert">{error} <button className="btn-ghost" onClick={load}>Reload feedback</button></p>}
+        {!items && !error && <p role="status">Loading feedback…</p>}
+        {items && !f && <p className="card">No feedback here yet. Join a mentor’s session with their code.</p>}
+        {f && <div className={"inbox-desk"+(selected!==null?" reading":"")}>
+            <nav aria-label="Mentor feedback">{groups.map(({label:title,items:list})=>list.length>0 && <section key={title}>
+                <h3 className="section-label">{title} ({list.length})</h3>
+                {list.map(row=><button key={row.id} disabled={busy} aria-current={row.id===f.id}
+                    onClick={e=>{origin.current=e.currentTarget; select(row.id);requestAnimationFrame(()=>heading.current?.focus())}}>
+                    <strong>{label(row)}</strong>
+                    <span>{row.comment || row.suggested_text}</span>
+                    <small>{row.mentor_name} · {formatShortDate(row.created_at)} {row.attempt_number && " · Attempt "+row.attempt_number}</small>
+                </button>)}
+            </section>)}</nav>
+            <article className="card" key={f.id}>
+                <button className="btn-ghost inbox-back" onClick={()=>{select(null);requestAnimationFrame(()=>{
+                    const button=origin.current?.isConnected?origin.current:document.querySelector(".inbox-desk [aria-current=true]")
+                    button?.focus()
+                })}}>← All feedback</button>
+                <p className="muted">{f.mentor_name} · {formatShortDate(f.created_at)} · {capitalize(f.status)}</p>
+                <h3 tabIndex={-1} ref={heading}>{label(f)}</h3>
+                {f.attempt_number && <p>Attempt {f.attempt_number}</p>}
+                {f.comment && <p className="feedback-comment">{f.comment}</p>}
+                {edit && <DocumentDiff before={f.original_text} after={f.suggested_text} labelBefore="Original" labelAfter="Mentor’s suggestion"/>}
+                {f.superseded ? <p>The accepted section takes precedence over this edit.</p> :
+                    f.status==="open" && (analysisId && f.analysis_id && analysisId!==f.analysis_id ?
+                        <p>Open this attempt in History to respond.</p> : <>
+                        {edit && <p>Accepting this {f.feedback_type==="section_edit"?"section replaces all bullet choices in it":"edit gives the mentor’s wording priority"}.</p>}
+                        <div className="composer-actions">
+                            <button className="btn-primary" disabled={busy || blocked} onClick={()=>resolve("accepted")}>{edit?"Accept edit":"Acknowledge"}</button>
+                            <button className="btn-ghost" disabled={busy || blocked} onClick={()=>resolve("dismissed")}>Dismiss</button>
+                        </div></>)}
+                {f.analysis_id && thread && !/^(preview|section_edit):/.test(thread) &&
+                    <AnnotationThread analysisId={f.analysis_id} suggestionKey={thread.startsWith("cover_letter:")?"cover_letter_feedback:"+f.id:thread} section={f.section} viewerRole="candidate"/>}
+            </article>
+        </div>}
     </section>
 }

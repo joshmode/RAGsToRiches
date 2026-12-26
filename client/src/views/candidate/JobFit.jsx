@@ -1,46 +1,32 @@
-import { Building2, CheckCircle2, Lightbulb } from "lucide-react"
-import { keywordsGained } from "../../lib/keywords"
-import { KeywordGap } from "./KeywordGap"
+import { Link } from "react-router-dom"
+import { keywordGroups } from "../../lib/keywords"
 import { JobMatching } from "./JobMatching"
+import { KeywordGap } from "./KeywordGap"
 
-// one number for how the resume covers the job: the share of its keywords the
-// resume mentions. the rewrites can only raise it with keywords the bullets back up
-export function JobFit({ result, decisions, jobMatching }) {
-    const keywords = result.jd_keywords || []
-    const missing = result.missing_keywords || []
-    const present = keywords.length - missing.length
-    const pct = result.match_pct ?? (keywords.length ? Math.round(100 * present / keywords.length) : null)
-    const gained = keywordsGained(result, decisions)
-    const after = keywords.length ? Math.round(100 * (present + gained.length) / keywords.length) : null
-
-    let body
-    if (result.keyword_extraction_failed) {
-        body = <p className="warning-strip">The job description couldn't be read this time (the model may be rate-limited). Analyse again to retry.</p>
-    } else if (!keywords.length) {
-        body = <div className="card muted">No job description was given for this attempt. Paste one on the start page and analyse again, or check a job ad by its link below.</div>
-    } else {
-        body = <>
-            <div className="card job-fit-card">
-                <div className="job-fit-number">
-                    <span className="metric-value">{pct}%</span>
-                    <span className="muted">{present} of the job's {keywords.length} keywords are on your resume</span>
-                </div>
-                {result.company && <p className="job-match-company"><Building2 size={13} aria-hidden="true" /> {result.company}</p>}
-                {gained.length > 0 && <p className="job-fit-gain">
-                    <CheckCircle2 size={14} aria-hidden="true" />
-                    <span>Your accepted rewrites add {gained.join(", ")}, which takes it to {after}% once you upload the revised resume.</span>
-                </p>}
-                {(result.tailoring_tips || []).length > 0 && <ul className="job-fit-tips">
-                    {result.tailoring_tips.map(tip => <li key={tip}><Lightbulb size={13} aria-hidden="true" /> <span>{tip}</span></li>)}
-                </ul>}
-            </div>
-            <KeywordGap result={result} />
-        </>
-    }
-
-    return <section>
-        <h2 className="view-title">Job Fit</h2>
-        {body}
-        <JobMatching result={result} {...jobMatching} />
-    </section>
+export function JobFit({result,session,jobMatching}) {
+    const total=result.jd_keywords?.length || 0
+    const choices=session.feedbackError ? {} : session.decisions
+    const groups=keywordGroups(result,choices,session.overridden)
+    const count=groups.present.length
+    const pct=result.match_pct ?? (total ? Math.round(count*100/total) : null)
+    const valid=total>0 && !result.keyword_extraction_failed
+    return <div className="report-desk">
+        <section>
+            <h1 className="paper-title">Job <span className="ink-line">fit</span></h1>
+            <p>{result.company}</p>
+            {valid ? <>
+                <p className="display-value">{pct}%</p>
+                <progress value={count} max={total} aria-label="Job keyword coverage"/>
+                <p className="report-caption">{count} of {total} job keywords appear in your uploaded résumé.</p>
+                {groups.gained.length>0 && <p className="gain-note">{groups.gained.length} more in accepted edits</p>}
+                <p>Reanalyse a revised résumé to update coverage.</p>
+            </> : <p role="status">{result.keyword_extraction_failed ? "The job ad couldn’t be read. Retry analysis or check another ad." : result.job_description ? "No keywords were found in this ad." : "Add a job ad to see keyword coverage."}</p>}
+            <Link to="/" className="btn-ghost">Change résumé or job ad →</Link>
+        </section>
+        <section>
+            {valid && <KeywordGap result={result} groups={groups} choices={choices} overridden={session.overridden}/>}
+            {!!result.tailoring_tips?.length && <details><summary>Tailoring tips</summary>{result.tailoring_tips.map((tip,i)=><p key={i}>{tip}</p>)}</details>}
+            <details open={!valid}><summary>Check another job</summary><JobMatching result={result} {...jobMatching}/></details>
+        </section>
+    </div>
 }

@@ -60,15 +60,15 @@ export function AnalysisProgress({ progress }) {
     const remaining = done > 0 && total > done ? Math.round(rewritingFor / done * (total - done)) : null
     const percent = Math.min(100, Math.round(((current + (total ? done / total : 0)) / stages.length) * 100))
 
-    return <section className="card analysis-progress" aria-live="polite">
+    return <section className="card analysis-progress">
         <div className="analysis-progress-head">
-            <span className="section-label">Analysing</span>
+            <span role="status">{stages[current]?.label || "Finishing"} {total > 0 && (" · "+done+" of "+total+" batches")}</span>
             <span className="processing-timer"><Clock size={12} /> {elapsed}s{remaining !== null ? ` · about ${remaining}s left` : ""}</span>
         </div>
         <div className="progress-bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent} aria-label="Analysis progress">
             <span style={{ width: `${percent}%` }} />
         </div>
-        <ol className="analysis-stages">
+        <details><summary>Analysis details</summary><ol className="analysis-stages">
             {stages.map((stage, idx) => {
                 const state = idx < current ? "done" : idx === current ? "active" : "upcoming"
                 return <li key={stage.key} className={`analysis-stage ${state}`}>
@@ -80,7 +80,7 @@ export function AnalysisProgress({ progress }) {
                     </span>
                 </li>
             })}
-        </ol>
+        </ol></details>
         {progress.suggestions > 0 && <p className="muted">{progress.suggestions} suggestion{progress.suggestions === 1 ? "" : "s"} ready to review below while the rest finish.</p>}
         {progress.keywords === "failed" && <p className="muted">The job description couldn't be read this time, so the keyword match will be missing.</p>}
         {typeof progress.keywords === "number" && progress.keywords > 0 && <p className="muted">Read the job description: {progress.keywords} keywords to match. Rewrites only use the ones your own bullets already back up.</p>}

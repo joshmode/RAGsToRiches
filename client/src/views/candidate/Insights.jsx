@@ -1,3 +1,5 @@
+import { compareSections, previousFull } from "../../lib/comparison"
+import { scoreBreakdown } from "../../lib/score"
 import { useEffect, useState } from "react"
 import api from "../../api/client"
 import { getError } from "../../lib/errors"
@@ -44,62 +46,42 @@ export function Insights({ result, history, decisions }) {
     // the same number the job fit tab shows, not a second one
     const jobFit = result.match_pct ?? (jdKeywords.length ? Math.round(((jdKeywords.length - missingKeywords.length) / jdKeywords.length) * 100) : null)
 
-    const gradedSections = Object.entries(result.score?.section_scores || {}).filter(([, d]) => isGraded(d))
-    let strongest = null, weakest = null
-    for (const [sec, d] of gradedSections) {
-        if (!strongest || d.quality > strongest.quality) strongest = { sec, quality: d.quality }
-        if (!weakest || d.quality < weakest.quality) weakest = { sec, quality: d.quality }
-    }
-
-    let mostImproved = null
-    if (overview && overview.length >= 2) {
-        const latest = overview[overview.length - 1]
-        const prior = overview[overview.length - 2]
-        for (const [sec, d] of Object.entries(latest.score?.section_scores || {})) {
-            const priorCell = prior.score?.section_scores?.[sec]
-            if (!isGraded(d) || !isGraded(priorCell)) continue
-            const priorQ = priorCell.quality
-            const delta = d.quality - priorQ
-            if (delta > 0 && (!mostImproved || delta > mostImproved.delta)) mostImproved = { sec, delta }
-        }
-    }
-
+    const selected=history.find(x=>x.id===result.analysis_id)
+    const prior=previousFull(history,result.analysis_id)
+    const total=result.score?.total ?? (typeof result.score==="number" ? result.score : null)
+    const delta=total!=null && prior?.score!=null ? total-prior.score : null
+    const rows=compareSections(result.score?.section_scores,overview?.find(x=>x.id===prior?.id)?.score?.section_scores)
+    const changes=rows.filter(row=>row.delta!=null)
+    const best=changes.sort((a,b)=>b.delta-a.delta)[0]
+    const highlight=best?.delta>0 ? best : changes.at(-1)
+    const percent=n=>n==null?"—":n+"%"
+    const date=item=>item ? formatDateTime(item.created_at)+" · #"+item.id : ""
     const decisionValues = Object.values(decisions || {})
     const acceptedCount = decisionValues.filter(v => v === true).length
     const dismissedCount = decisionValues.filter(v => v === false).length
     const titleCase = s => s[0] + s.slice(1).toLowerCase()
 
     return <section>
-        <h2 className="view-title">Progress</h2>
-
-        <div className="metric-grid">
-            <div className="stat-card">
-                <span className="stat-label">Job Fit</span>
-                <span className="stat-value">{jobFit !== null ? `${jobFit}%` : "—"}</span>
-                <span className="stat-caption">{jobFit !== null ? `${jdKeywords.length - missingKeywords.length} of ${jdKeywords.length} job keywords on your resume` : "No job description for this attempt"}</span>
+        <div className="report-desk">
+            <div>
+                <h1 className="paper-title"><span className="ink-line">Progress</span></h1>
+                <strong>Original score</strong>
+                <p className="display-value">{total ?? "—"}<small>/100</small> {delta!=null && <em>{delta>0?"+":""}{delta}</em>}</p>
+                <p>{delta!=null ? "Previous upload · "+prior.score+"/100" : "Upload a revised résumé to compare scores."}</p>
+                <div className="rubric">{scoreBreakdown(result.score).map(line=><p key={line}>{line}</p>)}</div>
+                <p>Accepting edits leaves this score unchanged.</p>
             </div>
-            <div className="stat-card">
-                <span className="stat-label">Strongest Section</span>
-                <span className="stat-value stat-value-text">{strongest ? titleCase(strongest.sec) : "—"}</span>
-                <span className="stat-caption">{strongest ? `${strongest.quality}% quality` : "Not enough data yet"}</span>
-            </div>
-            <div className="stat-card">
-                <span className="stat-label">Weakest Section</span>
-                <span className="stat-value stat-value-text">{weakest ? titleCase(weakest.sec) : "—"}</span>
-                <span className="stat-caption">{weakest ? `${weakest.quality}% quality` : "Not enough data yet"}</span>
-            </div>
-            <div className="stat-card">
-                <span className="stat-label">Most Improved Section</span>
-                <span className="stat-value stat-value-text">{mostImproved ? titleCase(mostImproved.sec) : "—"}</span>
-                <span className="stat-caption">{mostImproved ? `+${mostImproved.delta}% since last attempt` : "Run a second analysis to compare"}</span>
-            </div>
-            <div className="stat-card">
-                <span className="stat-label">Suggestions Reviewed</span>
-                <span className="stat-value"><span className="stat-accept">{acceptedCount}</span> / <span className="stat-dismiss">{dismissedCount}</span></span>
-                <span className="stat-caption">accepted / dismissed</span>
+            <div>
+                <h2>Compare uploads</h2>
+                <table className="compare-table"><thead><tr>
+                    <th>Section strength</th><th>Previous<small>{date(prior)}</small></th><th>Current<small>{date(selected)}</small></th>
+                </tr></thead><tbody>{rows.map(row=><tr key={row.name}><th scope="row">{titleCase(row.name)}</th><td>{percent(row.previous)}</td><td>{percent(row.current)}</td></tr>)}</tbody></table>
+                <small>— No graded result for this section.</small>
+                {highlight && <p className="gain-note">{titleCase(highlight.name)} {highlight.delta===0?"was unchanged":(highlight.delta>0?"rose ":"fell ")+Math.abs(highlight.delta)+" percentage points"}.</p>}
+                <p>{acceptedCount} accepted · {dismissedCount} original kept{jobFit!=null && " · "+jobFit+"% job keyword coverage"}</p>
             </div>
         </div>
-
+        <details><summary>All uploads</summary>
         <h3 className="doc-subhead">Resume Score History</h3>
         <div className="card history-list">{history.length ? history.map((item, index) => <div key={item.id || index}><b>Attempt {history.length - index}</b><span className="tabular-num">{item.attempt_type === "cover_letter_only" ? "Cover Letter" : `${item.score}/100`}</span><small>{formatDateTime(item.created_at)}</small></div>) : <p className="muted">Run more analyses to see score progression.</p>}</div>
 
@@ -115,6 +97,7 @@ export function Insights({ result, history, decisions }) {
             </div></td>
         })}</tr>)}</tbody></table></div> : <p className="muted">{overview ? "Run more analyses to build up the heatmap." : "Loading…"}</p>}
 
+        </details>
         <details className="card technical-details">
             <summary>Technical Details</summary>
             <div className="three-col tech-metric-grid">{Object.entries(timing).map(([key, value]) => <div className="tech-metric" key={key}><div className="tech-metric-value">{formatDuration(value)}</div><div className="metric-label">{key.replace("_ms", "").replace("_", " ")}</div></div>)}</div>

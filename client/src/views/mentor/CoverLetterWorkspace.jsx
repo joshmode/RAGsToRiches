@@ -1,3 +1,5 @@
+import { MentorSource } from "./MentorSource"
+import { latestRequest } from "../../lib/feedback"
 import { Suspense, lazy, useEffect, useMemo, useState } from "react"
 import { Building2, Check, CheckCircle2, RotateCw, XCircle } from "lucide-react"
 import api from "../../api/client"
@@ -12,7 +14,7 @@ import { RevisionTimeline } from "../../components/RevisionTimeline"
 const PdfViewer = lazy(() => import("../../components/PdfViewer"))
 
 // its own component, almost nothing is shared with the resume workspace
-export function CoverLetterWorkspace({ candidate, attempts, sent, onSent, unreadById = {} }) {
+export function CoverLetterWorkspace({ draft, candidate, attempts, sent, onSent, refreshNotifs, unreadById = {} }) {
     const [openId, setOpenId] = useState(null)
     const [content, setContent] = useState("")
     const [baseline, setBaseline] = useState("")
@@ -41,14 +43,24 @@ export function CoverLetterWorkspace({ candidate, attempts, sent, onSent, unread
         .filter(f => previousCompanyAttemptIds.includes(f.analysis_id) && f.suggestion_key && f.suggestion_key.startsWith("cover_letter:"))
         .sort((a, b) => parseTs(a.created_at) - parseTs(b.created_at))
 
+    const [begin]=useState(latestRequest)
+    function canReplace() {
+        return !busy && (!draft.current || window.confirm("Discard your unsent cover letter feedback?"))
+    }
     async function openAttempt(id) {
+        if (!canReplace()) return
+        draft.current=null
+        const current=begin()
+        setResumePdf(null)
+        setOpenId(null)
         setDiff(null)
         setDiffFrom(""); setDiffTo("")
-        setOpenId(id)
         setHistoryOpen(false)
         setError("")
         try {
             const res = await api.get(`/mentor/candidates/${candidate.id}/analyses/${id}/cover-letter`)
+            if (!current()) return
+            setOpenId(id)
             const savedContent = res.data.content || ""
             // resume from their own draft if there is one
             // A dismissed rewrite is not a draft to resume. The server's effective
@@ -59,8 +71,8 @@ export function CoverLetterWorkspace({ candidate, attempts, sent, onSent, unread
             setBaseline(savedContent)
             setContent(mine ? mine.suggested_text : savedContent)
             setComment("")
-            api.post("/notifications/mark-read", { analysis_id: id }).catch(() => {})
-        } catch (err) { setError(getError(err)) }
+            api.post("/notifications/mark-read", { analysis_id: id }).then(() => refreshNotifs?.()).catch(() => {})
+        } catch (err) { if(current()) setError(getError(err)) }
     }
 
     // plain and unhighlighted unlike the analysis workspace
@@ -68,6 +80,7 @@ export function CoverLetterWorkspace({ candidate, attempts, sent, onSent, unread
     useEffect(() => {
         if (!openResumeId) { setResumePdf(null); return undefined }
         let cancelled = false
+        setResumePdf(null)
         api.get(`/mentor/candidates/${candidate.id}/resumes/${openResumeId}/file`, { responseType: "blob" })
             .then(res => { if (!cancelled) setResumePdf(res.data) })
             .catch(() => { if (!cancelled) setResumePdf(null) })
@@ -76,6 +89,7 @@ export function CoverLetterWorkspace({ candidate, attempts, sent, onSent, unread
 
     async function submit() {
         if (!content.trim() || !open) return
+        draft.current="sending"
         setBusy(true)
         setError("")
         try {
@@ -89,16 +103,19 @@ export function CoverLetterWorkspace({ candidate, attempts, sent, onSent, unread
                 suggested_text: content,
                 comment,
             })
+            draft.current=null
             setBaseline(content)
             setComment("")
             setRefreshKey(k => k + 1)
             toast("Cover letter feedback sent to candidate")
             onSent()
-        } catch (err) { setError(getError(err)) } finally { setBusy(false) }
+        } catch (err) { draft.current="dirty";setError(getError(err)) } finally { setBusy(false) }
     }
 
     // a dismissed rewrite is where the next one starts
     function reuseSuggestion(f) {
+        if (!canReplace()) return
+        draft.current="dirty"
         setContent(f.suggested_text || "")
         setComment("")
         toast("Previous suggestion loaded — amend it and submit again")
@@ -106,10 +123,11 @@ export function CoverLetterWorkspace({ candidate, attempts, sent, onSent, unread
 
     async function runDiff() {
         if (!diffFrom || !diffTo) return
+        const current=begin()
         try {
             const res = await api.get(`/mentor/candidates/${candidate.id}/cover-letter-diff?from=${diffFrom}&to=${diffTo}`)
-            setDiff(res.data)
-        } catch (err) { setError(getError(err)) }
+            if (current()) setDiff(res.data)
+        } catch (err) { if(current()) setError(getError(err)) }
     }
 
     function renderFeedbackItem(f) {
@@ -153,10 +171,10 @@ export function CoverLetterWorkspace({ candidate, attempts, sent, onSent, unread
             {error && <p className="warning-strip">{error}</p>}
             {!diff && open && <>
                 <span className="section-label">Cover Letter Preview</span>
-                <textarea className="input-field doc-editor mentor-preview-editor" value={content} onChange={e => setContent(e.target.value)} />
+                <textarea disabled={busy} aria-label="Cover letter suggestion" className="input-field doc-editor mentor-preview-editor" value={content} onChange={e => {draft.current="dirty";setContent(e.target.value)}} />
                 <div className="mentor-preview-actions cover-letter-submit-row">
-                    <textarea className="input-field cover-letter-comment" aria-label="Comment for the candidate" value={comment} onChange={e => setComment(e.target.value)} placeholder="Optional comment for the candidate" />
-                    <button className="btn-primary" disabled={busy || !content.trim()} onClick={submit}><Check size={15} /> Submit</button>
+                    <textarea disabled={busy} className="input-field cover-letter-comment" aria-label="Comment for the candidate" value={comment} onChange={e => {draft.current="dirty";setComment(e.target.value)}} placeholder="Optional comment for the candidate" />
+                    <button className="btn-primary" disabled={busy || !content.trim()} onClick={submit}><Check size={15} /> Send letter to {candidate.name} · #{open.id}</button>
                 </div>
             </>}
             {!diff && !open && <div className="card muted">Open a cover letter attempt to review it.</div>}
@@ -164,11 +182,11 @@ export function CoverLetterWorkspace({ candidate, attempts, sent, onSent, unread
             <p className="muted">Only attempts for the same company as the one you have open can be compared.</p>
             <div className="card">
                 <div className="composer-row">
-                    <select className="input-field" value={diffFrom} onChange={e => setDiffFrom(e.target.value)} disabled={!open}>
+                    <select aria-label="Compare letter from" className="input-field" value={diffFrom} onChange={e => {begin();setDiff(null);setDiffFrom(e.target.value)}} disabled={!open}>
                         <option value="">Before…</option>
                         {sameCo.map(a => <option key={a.id} value={a.id}>#{clNumberOf[a.id]} · {formatDateTime(a.created_at)}</option>)}
                     </select>
-                    <select className="input-field" value={diffTo} onChange={e => setDiffTo(e.target.value)} disabled={!open}>
+                    <select aria-label="Compare letter to" className="input-field" value={diffTo} onChange={e => {begin();setDiff(null);setDiffTo(e.target.value)}} disabled={!open}>
                         <option value="">After…</option>
                         {sameCo.map(a => <option key={a.id} value={a.id}>#{clNumberOf[a.id]} · {formatDateTime(a.created_at)}</option>)}
                     </select>
@@ -198,9 +216,9 @@ export function CoverLetterWorkspace({ candidate, attempts, sent, onSent, unread
             </details>}
         </div>
         <div className="cl-workspace-right">
-            {open && (resumePdf
+            {open && <MentorSource key={open.id} title={candidate.name+" · Original résumé"}>{resumePdf
                 ? <div className="pdf-shell"><Suspense fallback={<p className="muted pdf-viewer-note">Loading the preview…</p>}><PdfViewer file={resumePdf} title="Candidate's original resume" /></Suspense></div>
-                : <div className="card muted">Source preview is available for PDF uploads only.</div>)}
+                : <div className="card muted">Source preview is available for PDF uploads only.</div>}</MentorSource>}
             {!open && <div className="card muted">Open a cover letter attempt to see the original resume.</div>}
         </div>
     </div>

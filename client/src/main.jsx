@@ -6,6 +6,7 @@ import ErrorBoundary from "./components/ErrorBoundary"
 import App from "./App"
 import { applyTheme, storedTheme } from "./lib/theme"
 import "./index.css"
+import "./styles/proof.css"
 
 // before the first paint, so a dark choice doesn't flash light
 applyTheme(storedTheme())
